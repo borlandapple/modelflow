@@ -1,0 +1,55 @@
+# ===== OS =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ===== IDE / 本地工具状态 =====
+.idea/
+.vscode/
+*.swp
+*.swo
+.claude/
+.workbuddy/
+.screenshots/
+
+# ===== 环境变量 / 密钥（真实密钥绝不入库；仅保留 *.example） =====
+.env
+.env.local
+.env.*.local
+deployments/.env
+release/**/.env
+
+# ===== Go（vendor 随仓库提交：Makefile 全局 -mod=vendor，离线构建依赖它） =====
+*.exe
+*.test
+*.out
+coverage.out
+dist/
+
+# ===== Node / Web =====
+node_modules/
+web/dist/
+web/.vite/
+web/.turbo/
+
+# ===== Docker =====
+.docker/
+
+# ===== 数据库备份 / 转储（可能含真实数据） =====
+*.db
+*.sqlite
+postgres_data/
+backups/
+
+# ===== 日志与运行时输出 =====
+*.log
+logs/
+launcher-stdout.txt
+launcher-stderr.txt
+
+# ===== 构建产物 / 发布包（内含真实密钥与二进制） =====
+/bin/
+/modelflow-api
+/modelflow-worker
+/release/
+*.zip

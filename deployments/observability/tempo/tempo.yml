@@ -1,0 +1,34 @@
+# Tempo collects traces over OTLP. ModelFlow exposes MOMELFLOW_OTEL_* flags
+# (defaults off); enable them and point MOMELFLOW_OTEL_ENDPOINT at tempo:4317
+# to ship traces. The collector is optional and does not affect the main stack.
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+ingester:
+  traces:
+    span_metrics:
+      dimensions:
+        - service.name
+        - http.method
+        - http.status_code
+
+compactor:
+  compaction:
+    block_retention: 72h
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /tmp/tempo/traces
+    wal:
+      path: /tmp/tempo/wal

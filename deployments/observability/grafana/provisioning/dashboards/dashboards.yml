@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: ModelFlow
+    orgId: 1
+    folder: ModelFlow
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

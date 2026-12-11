@@ -1,0 +1,32 @@
+# ModelFlow AI — PostgreSQL WAL 归档 / PITR 支持（P2-6，可选覆盖）。
+#
+# 用法（叠加在基础 compose 之上）：
+#   docker compose -f deployments/docker-compose.yml \
+#     -f deployments/compose.wal-archive.yml up -d
+#
+# 效果：
+#   - postgres 开启 archive_mode=on，archive_command 调用挂载进容器的 wal-archive.sh
+#   - WAL 段归档到宿主 ./wal-archive（可用 MF_WAL_DIR 改；脚本内 MF_WAL_ARCHIVE_DIR）
+#   - 基线备份用 `bash scripts/make-basebackup.sh`，时间点恢复用 `bash scripts/pitr-restore.sh`
+#
+# 注意：开启归档后磁盘会持续增长，MF_WAL_KEEP_DAYS 控制保留窗口（默认 7 天）。
+#       PITR 只能恢复到“最早仍保留的基线备份 + 连续 WAL”覆盖的时间点。
+
+services:
+  postgres:
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=/archive/wal-archive.sh %p %f
+      - -c
+      - archive_timeout=60
+    environment:
+      MF_WAL_ARCHIVE_DIR: /archive/wal
+      MF_WAL_KEEP_DAYS: ${MF_WAL_KEEP_DAYS:-7}
+    volumes:
+      - ./wal-archive:/archive/wal
+      - ../scripts/wal-archive.sh:/archive/wal-archive.sh:ro

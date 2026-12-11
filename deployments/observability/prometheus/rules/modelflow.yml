@@ -1,0 +1,50 @@
+groups:
+  - name: modelflow-api
+    rules:
+      - alert: ModelFlowHighErrorRate
+        expr: |
+          sum(rate(modelflow_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(modelflow_http_requests_total[5m])), 0.001) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ModelFlow API 5xx 错误率超过 5%"
+          description: "过去 5 分钟内 5xx 占比持续高于 5%，请检查应用日志（Loki）与链路（Tempo）。"
+
+      - alert: ModelFlowHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(modelflow_http_request_duration_seconds_bucket[5m])) by (le, route)
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ModelFlow API P95 延迟超过 2s (route={{ $labels.route }})"
+
+      - alert: ModelFlowAPIDown
+        expr: up{job="modelflow-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ModelFlow API 无法抓取指标"
+
+      - alert: ModelFlowChatFailures
+        expr: |
+          sum(rate(modelflow_chat_requests_total{outcome="error"}[10m]))
+          / clamp_min(sum(rate(modelflow_chat_requests_total[10m])), 0.001) > 0.20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Chat 请求失败率超过 20%"
+
+      - alert: ModelFlowWorkerTaskFailures
+        expr: sum(rate(modelflow_worker_tasks_total{outcome="failed"}[10m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker 任务失败速率过高"

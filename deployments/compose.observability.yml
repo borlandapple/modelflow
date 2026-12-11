@@ -1,0 +1,119 @@
+# ModelFlow AI — 可选可观测性 profile（P2-1）。
+#
+# 默认部署（`docker compose up -d`）完全不包含这些服务；仅当显式指定
+# `--profile observability` 时才启动。用法：
+#
+#   docker compose --profile observability up -d
+#   # Grafana:   http://localhost:3000   (admin / ${GRAFANA_ADMIN_PASSWORD:-admin})
+#   # Prometheus: http://localhost:9090
+#   # Alertmanager: http://localhost:9093
+#   # Tempo:     http://localhost:3200
+#
+# 与生产叠加：docker compose -f docker-compose.yml -f compose.prod.yml \
+#   -f compose.observability.yml --profile observability up -d
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: modelflow-prometheus
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend, frontend]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: modelflow-alertmanager
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend, frontend]
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: modelflow-loki
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend, frontend]
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: modelflow-promtail
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend]
+    command: -config.file=/etc/promtail/promtail.yml
+    volumes:
+      - ./observability/promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    depends_on:
+      - loki
+
+  tempo:
+    image: grafana/tempo:2.5.0
+    container_name: modelflow-tempo
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend, frontend]
+    command: -config.file=/etc/tempo/tempo.yml
+    volumes:
+      - ./observability/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo_data:/tmp/tempo
+    ports:
+      - "3200:3200"
+      - "4317:4317"
+      - "4318:4318"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: modelflow-grafana
+    profiles: ["observability"]
+    restart: unless-stopped
+    networks: [backend, frontend]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+
+volumes:
+  prometheus_data:
+  loki_data:
+  tempo_data:
+  grafana_data:

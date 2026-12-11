@@ -1,0 +1,80 @@
+{
+  "uid": "modelflow-overview",
+  "title": "ModelFlow AI — Overview",
+  "tags": ["modelflow"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API 请求速率 (QPS)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(modelflow_http_requests_total[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "5xx 错误率",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [
+        { "color": "green", "value": null }, { "color": "red", "value": 0.05 }
+      ] } }, "overrides": [] },
+      "targets": [{ "expr": "sum(rate(modelflow_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(modelflow_http_requests_total[5m])), 0.001)", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Chat 成功率",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] },
+      "targets": [{ "expr": "sum(rate(modelflow_chat_requests_total{outcome=\"success\"}[5m])) / clamp_min(sum(rate(modelflow_chat_requests_total[5m])), 0.001)", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Goroutines",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "go_goroutines{job=\"modelflow-api\"}", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "请求速率 by 路由",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "targets": [{ "expr": "sum(rate(modelflow_http_requests_total[1m])) by (route)", "legendFormat": "{{route}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "P95 延迟 by 路由",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(modelflow_http_request_duration_seconds_bucket[5m])) by (le, route))", "legendFormat": "{{route}}", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "路由决策 by 复杂度",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "targets": [{ "expr": "sum(rate(modelflow_routing_decisions_total[5m])) by (complexity)", "legendFormat": "{{complexity}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Worker 任务 by 结果",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "targets": [{ "expr": "sum(rate(modelflow_worker_tasks_total[5m])) by (outcome)", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "应用日志 (Loki)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+      "targets": [{ "expr": "{service=~\".*modelflow.*\"}", "refId": "A" }],
+      "options": { "showLabels": false, "showTime": true, "wrapLogMessage": true }
+    }
+  ]
+}

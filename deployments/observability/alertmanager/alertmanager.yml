@@ -1,0 +1,21 @@
+# Alertmanager routing. Default receiver is a null sink so the stack starts
+# without external credentials; operators can wire Slack/email/webhook here.
+route:
+  receiver: null
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: null
+      matchers:
+        - severity="critical"
+      repeat_interval: 1h
+
+receivers:
+  - name: null
+
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: ["alertname"]

@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+jobs:
+  backend:
+    name: Go Backend
+    runs-on: ubuntu-latest
+    # 集成测试用固定 DSN（localhost:5432 / modelflow:modelflow / modelflow）。
+    # 没有 Postgres 时这些测试会 Skip；提供真实实例并跑完迁移后，
+    # 「连上库却查不到种子」才会 Fatal 暴露迁移/种子故障（2026-12-01 治理）。
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: modelflow
+          POSTGRES_PASSWORD: modelflow
+          POSTGRES_DB: modelflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U modelflow -d modelflow"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MOMELFLOW_DATABASE_HOST: localhost
+      MOMELFLOW_DATABASE_PORT: 5432
+      MOMELFLOW_DATABASE_NAME: modelflow
+      MOMELFLOW_DATABASE_USER: modelflow
+      MOMELFLOW_DATABASE_PASSWORD: modelflow
+      MOMELFLOW_DATABASE_SSL_MODE: disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false   # vendor 模式：依赖已随仓库锁定，无需 module 缓存
+
+      - name: Verify vendor consistency
+        run: go mod vendor && git diff --exit-code vendor go.mod go.sum
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.60
+          args: --timeout=3m
+
+      - name: Apply migrations (for integration tests)
+        run: go run ./cmd/migrate --action=migrate
+
+      - name: Seed dev data (idempotent; integration tests rely on fixed UUIDs)
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U modelflow -d modelflow -f migrations/seed_admin.sql
+        env:
+          PGPASSWORD: modelflow
+
+      - name: Run tests
+        run: go test -race ./...
+
+      - name: Build
+        run: go build ./...

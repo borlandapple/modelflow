@@ -1,0 +1,22 @@
+# 构建上下文卫生：排除不需要/过大的本地产物。
+# 注意：vendor/ 必须保留 —— Dockerfile 采用 vendor 模式构建（-mod=vendor），离线可复现。
+
+.git
+.github
+.screenshots
+*.log
+*.err.log
+api.exe
+worker.exe
+bin/
+coverage.out
+
+# 前端与依赖
+web/node_modules
+web/.vite
+node_modules
+
+# 本地数据
+postgres_data/
+.docker/
+deployments/.env

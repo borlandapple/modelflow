@@ -1,0 +1,202 @@
+# ModelFlow AI — 开发/单机 compose。
+# 生产部署请叠加 compose.prod.yml（镜像引用而非本地 build）。
+# 版本策略：MODELFLOW_VERSION（.env）决定 api/worker 镜像 tag。
+#
+# 数据库迁移（生产流程）：
+#   docker compose --profile tools run --rm migrate
+# API 启动默认不再自动迁移（MOMELFLOW_DATABASE_AUTO_MIGRATE 默认 false）。
+
+services:
+  # PostgreSQL database —— 仅挂 backend 网，不出外网
+  postgres:
+    image: postgres:16-alpine
+    container_name: modelflow-postgres
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      POSTGRES_USER: ${MOMELFLOW_DATABASE_USER}
+      POSTGRES_PASSWORD: ${MOMELFLOW_DATABASE_PASSWORD}
+      POSTGRES_DB: ${MOMELFLOW_DATABASE_NAME}
+    ports:
+      - "${MOMELFLOW_DATABASE_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MOMELFLOW_DATABASE_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  # One-shot DB migrator: docker compose --profile tools run --rm migrate
+  migrate:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: deployments/api.Dockerfile
+    image: modelflow-api:${MODELFLOW_VERSION:-dev}
+    container_name: modelflow-migrate
+    restart: "no"
+    networks: [backend]
+    entrypoint: ["/app/modelflow-migrate", "--action=migrate"]
+    environment:
+      MOMELFLOW_DATABASE_HOST: postgres
+      MOMELFLOW_DATABASE_PORT: 5432
+      MOMELFLOW_DATABASE_NAME: ${MOMELFLOW_DATABASE_NAME}
+      MOMELFLOW_DATABASE_USER: ${MOMELFLOW_DATABASE_USER}
+      MOMELFLOW_DATABASE_PASSWORD: ${MOMELFLOW_DATABASE_PASSWORD}
+      MOMELFLOW_DATABASE_SSL_MODE: disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ModelFlow API Server
+  api:
+    build:
+      context: ..
+      dockerfile: deployments/api.Dockerfile
+    image: modelflow-api:${MODELFLOW_VERSION:-dev}
+    container_name: modelflow-api
+    restart: unless-stopped
+    networks: [backend, frontend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MOMELFLOW_DATABASE_HOST: postgres
+      MOMELFLOW_DATABASE_PORT: 5432
+      MOMELFLOW_DATABASE_NAME: ${MOMELFLOW_DATABASE_NAME}
+      MOMELFLOW_DATABASE_USER: ${MOMELFLOW_DATABASE_USER}
+      MOMELFLOW_DATABASE_PASSWORD: ${MOMELFLOW_DATABASE_PASSWORD}
+      MOMELFLOW_DATABASE_SSL_MODE: disable
+      MOMELFLOW_AUTH_JWT_SECRET: ${MOMELFLOW_AUTH_JWT_SECRET}
+      MOMELFLOW_CRYPTO_MASTER_KEY: ${MOMELFLOW_CRYPTO_MASTER_KEY}
+      MOMELFLOW_SERVER_ADDR: ":8080"
+      MOMELFLOW_DATABASE_AUTO_MIGRATE: ${MOMELFLOW_DATABASE_AUTO_MIGRATE:-false}
+      MOMELFLOW_LOG_LEVEL: ${MOMELFLOW_LOG_LEVEL:-info}
+      MOMELFLOW_OLLAMA_BASE_URL: http://ollama:11434
+      # F1-5: 透传运行时开关，避免容器内全部走默认值。
+      GO_ENV: ${GO_ENV:-}
+      MOMELFLOW_SECURITY_DEV_MODE: ${MOMELFLOW_SECURITY_DEV_MODE:-false}
+      MOMELFLOW_FEATURE_PROMPT_OPTIMIZATION: ${MOMELFLOW_FEATURE_PROMPT_OPTIMIZATION:-true}
+      MOMELFLOW_FEATURE_STRUCTURED_PROMPT_REWRITE: ${MOMELFLOW_FEATURE_STRUCTURED_PROMPT_REWRITE:-true}
+      MOMELFLOW_STRUCTURED_PROMPT_TIMEOUT_MS: ${MOMELFLOW_STRUCTURED_PROMPT_TIMEOUT_MS:-15000}
+      MOMELFLOW_FEATURE_INTELLIGENT_OPTIMIZER: ${MOMELFLOW_FEATURE_INTELLIGENT_OPTIMIZER:-true}
+      MOMELFLOW_FEATURE_QUALITY_ENGINE: ${MOMELFLOW_FEATURE_QUALITY_ENGINE:-true}
+      MOMELFLOW_FEATURE_CODE_SANDBOX: ${MOMELFLOW_FEATURE_CODE_SANDBOX:-false}
+      MOMELFLOW_FEATURE_AUTO_BUDGET: ${MOMELFLOW_FEATURE_AUTO_BUDGET:-true}
+      MOMELFLOW_FEATURE_STREAM_UPGRADE: ${MOMELFLOW_FEATURE_STREAM_UPGRADE:-false}
+      MOMELFLOW_FEATURE_JUDGE_ENABLED: ${MOMELFLOW_FEATURE_JUDGE_ENABLED:-false}
+      MOMELFLOW_FEATURE_JUDGE_MODEL: ${MOMELFLOW_FEATURE_JUDGE_MODEL:-}
+      MOMELFLOW_FEATURE_PRIVACY_ENFORCED: ${MOMELFLOW_FEATURE_PRIVACY_ENFORCED:-false}
+      MOMELFLOW_FEATURE_COMPLEXITY_CLOUD: ${MOMELFLOW_FEATURE_COMPLEXITY_CLOUD:-true}
+      MOMELFLOW_COMPLEXITY_CLOUD_SCORE_THRESHOLD: ${MOMELFLOW_COMPLEXITY_CLOUD_SCORE_THRESHOLD:-20}
+      MOMELFLOW_COMPLEXITY_CLOUD_MIN_CONFIDENCE: ${MOMELFLOW_COMPLEXITY_CLOUD_MIN_CONFIDENCE:-0.10}
+      MOMELFLOW_METRICS_ENABLED: ${MOMELFLOW_METRICS_ENABLED:-true}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+
+  # ModelFlow Worker：Outbox/Saga 补偿、质量画像重算、告警 Webhook、代码沙箱作业。
+  worker:
+    build:
+      context: ..
+      dockerfile: deployments/worker.Dockerfile
+    image: modelflow-worker:${MODELFLOW_VERSION:-dev}
+    container_name: modelflow-worker
+    restart: unless-stopped
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MOMELFLOW_DATABASE_HOST: postgres
+      MOMELFLOW_DATABASE_PORT: 5432
+      MOMELFLOW_DATABASE_NAME: ${MOMELFLOW_DATABASE_NAME}
+      MOMELFLOW_DATABASE_USER: ${MOMELFLOW_DATABASE_USER}
+      MOMELFLOW_DATABASE_PASSWORD: ${MOMELFLOW_DATABASE_PASSWORD}
+      MOMELFLOW_DATABASE_SSL_MODE: disable
+      MOMELFLOW_LOG_LEVEL: ${MOMELFLOW_LOG_LEVEL:-info}
+      # F1-5: Worker 必须与 API 看到相同的功能开关，否则 code_sandbox_run 无消费者。
+      GO_ENV: ${GO_ENV:-}
+      MOMELFLOW_QUEUE_POLL_INTERVAL: ${MOMELFLOW_QUEUE_POLL_INTERVAL:-5s}
+      MOMELFLOW_QUEUE_CONCURRENCY: ${MOMELFLOW_QUEUE_CONCURRENCY:-4}
+      MOMELFLOW_FEATURE_CODE_SANDBOX: ${MOMELFLOW_FEATURE_CODE_SANDBOX:-false}
+      MOMELFLOW_FEATURE_QUALITY_ENGINE: ${MOMELFLOW_FEATURE_QUALITY_ENGINE:-true}
+      MOMELFLOW_BUDGET_REAP_INTERVAL: ${MOMELFLOW_BUDGET_REAP_INTERVAL:-2m}
+      # Worker 指标端点：复用 MOMELFLOW_METRICS_ENABLED / TOKEN 语义，独立端口供 Prometheus 抓取。
+      MOMELFLOW_METRICS_ENABLED: ${MOMELFLOW_METRICS_ENABLED:-true}
+      MOMELFLOW_METRICS_TOKEN: ${MOMELFLOW_METRICS_TOKEN:-}
+      MOMELFLOW_WORKER_METRICS_ADDR: ${MOMELFLOW_WORKER_METRICS_ADDR:-:9091}
+      MOMELFLOW_SANDBOX_DOCKER: ${MOMELFLOW_SANDBOX_DOCKER:-docker}
+      MOMELFLOW_SANDBOX_IMAGE_GO: ${MOMELFLOW_SANDBOX_IMAGE_GO:-modelflow-sandbox-go:1.0}
+      MOMELFLOW_SANDBOX_IMAGE_PYTHON: ${MOMELFLOW_SANDBOX_IMAGE_PYTHON:-modelflow-sandbox-python:1.0}
+      MOMELFLOW_SANDBOX_IMAGE_NODE: ${MOMELFLOW_SANDBOX_IMAGE_NODE:-modelflow-sandbox-node:1.0}
+      MOMELFLOW_SANDBOX_TIMEOUT: ${MOMELFLOW_SANDBOX_TIMEOUT:-60s}
+      MOMELFLOW_SANDBOX_MEMORY_MB: ${MOMELFLOW_SANDBOX_MEMORY_MB:-1024}
+      MOMELFLOW_SANDBOX_CPUS: ${MOMELFLOW_SANDBOX_CPUS:-1}
+      MOMELFLOW_SANDBOX_PIDS: ${MOMELFLOW_SANDBOX_PIDS:-64}
+      MOMELFLOW_SANDBOX_MAX_OUTPUT_BYTES: ${MOMELFLOW_SANDBOX_MAX_OUTPUT_BYTES:-32768}
+      MOMELFLOW_SANDBOX_MAX_SOURCE_BYTES: ${MOMELFLOW_SANDBOX_MAX_SOURCE_BYTES:-131072}
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f /app/modelflow-worker || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # Ollama (optional, local model inference)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: modelflow-ollama
+    restart: unless-stopped
+    profiles: ["ollama"]
+    networks: [backend]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  # Nginx reverse proxy + static web
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: modelflow-nginx
+    restart: unless-stopped
+    networks: [frontend]
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../web/dist:/usr/share/nginx/html:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  postgres_data:
+  ollama_data:

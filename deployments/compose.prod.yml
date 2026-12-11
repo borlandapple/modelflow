@@ -1,0 +1,30 @@
+# ModelFlow AI — 生产 compose 覆盖文件。
+# 用法:
+#   MODELFLOW_VERSION=1.0.0 docker compose -f docker-compose.yml -f compose.prod.yml up -d
+# 与基础 compose 的差异:
+#   - 不本地 build，引用 registry 镜像（部署前 docker pull 或离线 docker load）
+#   - AUTO_MIGRATE 强制 false，迁移用 --profile tools run migrate
+#   - postgres 不映射宿主机端口（仅内网可达）
+services:
+  api:
+    image: ${MODELFLOW_REGISTRY:-ghcr.io/modelflow}/modelflow-api:${MODELFLOW_VERSION:?required}
+    build: !reset null
+    environment:
+      MOMELFLOW_DATABASE_AUTO_MIGRATE: "false"
+      # F0-3: 生产必须显式声明，触发密钥格式/鉴权校验并禁用 seed 的开发凭据。
+      GO_ENV: "production"
+      MOMELFLOW_SECURITY_DEV_MODE: "false"
+      MOMELFLOW_SECURITY_ADMIN_AUTH_ENFORCED: "true"
+
+  worker:
+    image: ${MODELFLOW_REGISTRY:-ghcr.io/modelflow}/modelflow-worker:${MODELFLOW_VERSION:?required}
+    build: !reset null
+    environment:
+      GO_ENV: "production"
+
+  migrate:
+    image: ${MODELFLOW_REGISTRY:-ghcr.io/modelflow}/modelflow-api:${MODELFLOW_VERSION:?required}
+    build: !reset null
+
+  postgres:
+    ports: !override []

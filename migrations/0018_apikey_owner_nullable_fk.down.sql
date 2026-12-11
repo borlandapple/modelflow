@@ -1,0 +1,2 @@
+UPDATE iam_api_keys SET user_id = '00000000-0000-0000-0000-000000000002' WHERE user_id IS NULL;
+ALTER TABLE iam_api_keys ALTER COLUMN user_id SET NOT NULL;
