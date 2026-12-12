@@ -3615,6 +3615,12 @@ Provider URL 必须特别处理。
 
 不能为了支持内网模型而整体关闭 SSRF 防护。
 
+**当前实现（2026-12）**：统一由 `pkg/netguard` 提供两层防护。
+- 静态校验 `ValidateOutboundURL`：scheme 仅允许 http/https、拒绝 URL 中的 userinfo、校验端口、IP 字面量按策略拦截私网/回环/链路本地/组播/未指定地址；云元数据地址（169.254.169.254、fd00:ec2::254、100.100.100.200、169.254.170.2）**无条件拒绝**。
+- 连接时校验 `GuardedDialContext`/`GuardedTransport`：在 `DialContext` 中解析域名并对**全部**解析 IP 校验，满足第 6/7/8 条（DNS 结果校验、防 DNS Rebinding、跳转重新校验——跳转会触发对新 host 的再次解析与校验）。`http.Client` 的 Timeout 提供整体超时（第 10 条）。
+- 策略：`Strict`（默认禁私网）与 `Local`（放行 loopback/RFC1918 以兼容 Ollama 与内网 Alertmanager，但元数据仍封禁）。Provider base_url 与告警 Webhook 使用 `Local`；创建/更新/投递均经过校验，出站客户端统一使用守卫 transport。
+- 已知边界：第 2 条「生产默认 HTTPS」与第 9 条「限制重定向次数」沿用 `net/http` 默认行为（最多 10 跳），未额外强制 HTTPS；内网目标通过 `AllowedHosts` 显式白名单可进一步收窄。
+
 ## 25.4 敏感字段处理
 
 以下内容不能出现在普通 API 响应和日志中：

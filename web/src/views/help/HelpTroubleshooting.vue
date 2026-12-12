@@ -175,9 +175,9 @@ WHERE external_model_id IN ('qwen2.5:7b', 'llama3.1:8b')
     </section>
 
     <section id="quality">
-      <h3>质量与沙箱没有数据</h3>
+      <h3>质量、沙箱与告警</h3>
       <el-collapse v-model="activeQuality">
-        <el-collapse-item title="质量记录为空" name="noquality">
+        <el-collapse-item title="质量引擎无记录" name="noquality">
           <p>质量引擎由 MOMELFLOW_FEATURE_QUALITY_ENGINE 控制，在「系统设置」确认。记录只在真实请求完成后生成，优化演练不产生质量结果。</p>
         </el-collapse-item>
         <el-collapse-item title="质量画像没有更新" name="profile">
@@ -185,6 +185,11 @@ WHERE external_model_id IN ('qwen2.5:7b', 'llama3.1:8b')
         </el-collapse-item>
         <el-collapse-item title="沙箱一直 pending 或没有作业" name="sandbox">
           <p>沙箱由 MOMELFLOW_FEATURE_CODE_SANDBOX 控制，且只有 Worker 执行作业；只跑 api 进程会一直等待。metadata.sandbox=false 可跳过入队。</p>
+        </el-collapse-item>
+        <el-collapse-item title="告警没有触发 / Webhook 收不到" name="alert">
+          <p>告警由 <span class="help-mono">MOMELFLOW_ALERT_ENABLED=true</span> 开启；规则需处于启用状态，并确认指标阈值与比较方式正确。</p>
+          <p>通知经 Outbox 由 Worker 异步投递并自动重试；收不到时先确认 Worker 在运行，再查 Worker 日志中的投递错误与 Webhook URL 是否可达。可点「立即评估」或调用 <span class="help-mono">POST /api/v1/alerts/evaluate</span> 手动跑一轮（需 alert:write）。</p>
+          <p>系统级规则（对所有租户生效）仅由 seed/迁移管理，页面看不到属正常；普通用户只能管理本租户规则，跨租户操作返回 403。</p>
         </el-collapse-item>
       </el-collapse>
     </section>
@@ -241,7 +246,7 @@ const sections = [
   { id: 'startup', title: '启动与种子失败', icon: 'data', keywords: 'seed 主键 conflict 迁移 0035' },
   { id: 'frontend', title: '前端与菜单异常', icon: 'monitor', keywords: '空白 403 白底 折叠 返回列表' },
   { id: 'data', title: '模型删除与归档', icon: 'grid', keywords: '软删除 恢复 外键' },
-  { id: 'quality', title: '质量与沙箱无数据', icon: 'data', keywords: 'worker outbox 特性开关' },
+  { id: 'quality', title: '质量、沙箱与告警', icon: 'data', keywords: 'worker outbox 特性开关 告警 webhook 通知 alert 投递' },
   { id: 'chain', title: '日志与链路自检', icon: 'doc', keywords: 'request_id SQL 日志' }
 ]
 
@@ -256,7 +261,8 @@ const symptoms = [
   { title: '预算 402', hint: '预估成本超过限额', target: 'budget', icon: 'coin' },
   { title: '启动报种子 SQL 错', hint: '重复行与重复主键', target: 'startup', icon: 'data' },
   { title: '页面空白 / 403', hint: '缓存或角色权限', target: 'frontend', icon: 'monitor' },
-  { title: '质量或沙箱无数据', hint: '开关与 Worker 是否运行', target: 'quality', icon: 'grid' }
+  { title: '质量或沙箱无数据', hint: '开关与 Worker 是否运行', target: 'quality', icon: 'grid' },
+  { title: '告警/Webhook 收不到', hint: '开关、Worker 投递与规则状态', target: 'quality', icon: 'monitor' }
 ]
 
 const activeCredentials = ref(['volcano'])

@@ -3,6 +3,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -53,6 +54,11 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.login.Login(r.Context(), body.Email, body.Password)
 	if err != nil {
+		// L-5：账号级退避锁定返回 429 + Retry-After，便于客户端按提示重试。
+		var appErr *apperrors.AppError
+		if errors.As(err, &appErr) && appErr.Code == apperrors.ErrLoginThrottled {
+			w.Header().Set("Retry-After", "30")
+		}
 		response.Fail(w, err)
 		return
 	}

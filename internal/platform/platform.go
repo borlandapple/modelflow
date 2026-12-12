@@ -4,6 +4,8 @@ package platform
 import (
 	"net/http"
 	"time"
+
+	"github.com/modelflow/modelflow/pkg/netguard"
 )
 
 // Clock is an injectable time source (useful for testing).
@@ -18,13 +20,20 @@ func (realClock) Now() time.Time { return time.Now() }
 // RealClock returns a real clock that uses time.Now().
 func RealClock() Clock { return realClock{} }
 
-// NewHTTPClient creates an http.Client with sensible defaults.
+// NewHTTPClient creates an http.Client with sensible defaults and an SSRF guard.
+// Private/loopback targets are allowed (Ollama / local vLLM / internal services)
+// but cloud metadata endpoints are always blocked, and resolved IPs are
+// re-checked at dial time to defeat DNS rebinding and cross-host redirects.
+//
+// Callers that need a custom base *http.Transport should use
+// netguard.GuardedTransport directly and preserve its DialContext.
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: netguard.GuardedTransport(nil, netguard.Local),
 	}
 }
 

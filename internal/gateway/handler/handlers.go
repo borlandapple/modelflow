@@ -61,7 +61,8 @@ func (h *ChatHandler) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// 1. Decode & validate request
 	var chatReq iface.ChatRequest
 	if err := gwmw.DecodeJSON(r, &chatReq); err != nil {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		// Status-aware: oversized chunked bodies surface as 413, not 400 (M-5).
+		writeOpenAIAppError(w, err)
 		return
 	}
 	if chatReq.Model != "" {

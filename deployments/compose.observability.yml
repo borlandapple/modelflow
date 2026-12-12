@@ -4,8 +4,8 @@
 # `--profile observability` 时才启动。用法：
 #
 #   docker compose --profile observability up -d
-#   # Grafana:   http://localhost:3000   (admin / ${GRAFANA_ADMIN_PASSWORD:-admin})
-#   # Prometheus: http://localhost:9090
+#   # Grafana:   http://127.0.0.1:3000   (admin / $GRAFANA_ADMIN_PASSWORD，必须显式设置)
+#   # Prometheus: http://127.0.0.1:9090
 #   # Alertmanager: http://localhost:9093
 #   # Tempo:     http://localhost:3200
 #
@@ -22,13 +22,14 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --web.enable-lifecycle
+      # F-8: 不启用 --web.enable-lifecycle，避免未授权调用 /-/quit 造成监控盲区。
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      # 仅绑定回环地址；如需远程访问请置于认证代理之后。
+      - "127.0.0.1:9090:9090"
     deploy:
       resources:
         limits:
@@ -99,14 +100,16 @@ services:
     networks: [backend, frontend]
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # F-8: 移除 :-admin 回退，缺失变量时留空由 Grafana 强制首次改密。
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
     ports:
-      - "3000:3000"
+      # 仅绑定回环地址；如需远程访问请置于认证代理之后。
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
       - loki

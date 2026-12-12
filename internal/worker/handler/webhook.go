@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelflow/modelflow/internal/worker/types"
+	"github.com/modelflow/modelflow/pkg/netguard"
 )
 
 // HTTPWebhookNotifier 是默认的 Webhook 投递器（stdlib net/http）。
@@ -23,11 +24,19 @@ func NewHTTPWebhookNotifier(timeout time.Duration) *HTTPWebhookNotifier {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &HTTPWebhookNotifier{client: &http.Client{}, timeout: timeout}
+	// SSRF guard: internal endpoints allowed, cloud metadata blocked, resolved
+	// IPs re-checked at dial time (DNS rebinding / redirect protection).
+	return &HTTPWebhookNotifier{
+		client:  &http.Client{Transport: netguard.GuardedTransport(nil, netguard.Local)},
+		timeout: timeout,
+	}
 }
 
 // Send 实现 WebhookNotifier：POST JSON body，非 2xx 视为失败（由 Worker 重试）。
 func (n *HTTPWebhookNotifier) Send(ctx context.Context, url string, body []byte) error {
+	if err := netguard.ValidateOutboundURL(url, netguard.Local); err != nil {
+		return fmt.Errorf("unsafe webhook url: %w", err)
+	}
 	cctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodPost, url, bytes.NewReader(body))

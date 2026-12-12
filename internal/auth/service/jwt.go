@@ -16,7 +16,9 @@ import (
 	"github.com/modelflow/modelflow/pkg/idgen"
 )
 
-// devJWTSecret 是开发兜底密钥；config validate 仅在生产模式强制显式配置。
+// devJWTSecret 是开发兜底密钥，绝不可用于任何非 DevMode 场景。
+// 装配层 auth.New 已在非 DevMode 时拒绝空 secret（L-2）；此常量仅服务于
+// 显式开启 DevMode 的本地一键包/开发 compose，以及单元测试。
 const devJWTSecret = "modelflow-dev-insecure-jwt-secret"
 
 // TokenIssuer 签发/校验 HS256 JWT（stdlib 手写，无第三方依赖）。

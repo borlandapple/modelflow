@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelflow/modelflow/internal/platform"
 	iface "github.com/modelflow/modelflow/internal/provider/interface"
 	"github.com/modelflow/modelflow/internal/provider/service"
 	"github.com/modelflow/modelflow/internal/provider/types"
@@ -33,7 +34,7 @@ func New(baseURL string, timeout time.Duration) *Adapter {
 	}
 	return &Adapter{
 		baseURL:    strings.TrimRight(baseURL, "/"),
-		httpClient: &http.Client{Timeout: timeout},
+		httpClient: platform.NewHTTPClient(timeout),
 	}
 }
 
@@ -217,8 +218,10 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 
 		if chunk.Message.Content != "" {
 			finalContent.WriteString(chunk.Message.Content)
-			chunkCh <- &types.StreamChunk{
+			if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{
 				Delta: chunk.Message.Content,
+			}) {
+				return ctx.Err()
 			}
 		}
 
@@ -228,10 +231,12 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 			if totalOutput < 1 {
 				totalOutput = len(finalContent.String())
 			}
-			chunkCh <- &types.StreamChunk{
+			if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{
 				FinishReason: ollamaFinishReason(chunk.DoneReason, chunk.Done),
 				Final:        true,
 				OutputTokens: totalOutput,
+			}) {
+				return ctx.Err()
 			}
 		}
 	}

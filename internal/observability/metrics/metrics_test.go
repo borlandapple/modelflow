@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,65 @@ func TestNormalisePath(t *testing.T) {
 		"/api/v1/users/123":                    "/api/v1/users/:id",
 		"/api/v1/orders/550e8400e29b41d4a716446655440000": "/api/v1/orders/:id",
 		"/v1/models/qwen3.5:9b":                "/v1/models/qwen3.5:9b",
+	}
+	for in, want := range cases {
+		if got := normalisePath(in); got != want {
+			t.Errorf("normalisePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestVecSeriesCap verifies the cardinality guard: once a vector reaches
+// maxSeries, new label combinations fold into a single ":overflow" series
+// instead of growing the map without bound (memory-exhaustion protection).
+func TestVecSeriesCap(t *testing.T) {
+	const capN = 3
+
+	c := NewCounterVec("cap_counter_test", "help", "k")
+	c.maxSeries = capN
+	for i := 0; i < capN+5; i++ {
+		c.With(strconv.Itoa(i)).Inc()
+	}
+	if len(c.values) > capN+1 { // cap series + at most one overflow series
+		t.Fatalf("counter series = %d, want <= %d", len(c.values), capN+1)
+	}
+	if got := CounterValue(c, ":overflow"); got < 1 {
+		t.Errorf("counter overflow not recorded, got %v", got)
+	}
+
+	g := NewGaugeVec("cap_gauge_test", "help", "k")
+	g.maxSeries = capN
+	for i := 0; i < capN+5; i++ {
+		g.With(strconv.Itoa(i)).Set(float64(i))
+	}
+	if len(g.values) > capN+1 {
+		t.Fatalf("gauge series = %d, want <= %d", len(g.values), capN+1)
+	}
+
+	h := NewHistogramVec("cap_hist_test", "help", []float64{0.5}, "k")
+	h.maxSeries = capN
+	for i := 0; i < capN+5; i++ {
+		h.With(strconv.Itoa(i)).Observe(0.1)
+	}
+	if len(h.values) > capN+1 {
+		t.Fatalf("histogram series = %d, want <= %d", len(h.values), capN+1)
+	}
+
+	// Default vectors must ship with the guard enabled.
+	if HTTPRequestsTotal.maxSeries <= 0 || HTTPRequestDurationSeconds.maxSeries <= 0 {
+		t.Fatal("built-in vectors must have cardinality guard enabled")
+	}
+}
+
+func TestNormalisePathOpaqueSegments(t *testing.T) {
+	cases := map[string]string{
+		// Long opaque / high-entropy segments collapse to :id.
+		"/api/v1/foo/attack-a1b2c3d4e5f6g7h8i9j0": "/api/v1/foo/:id",
+		"/v1/models/cHJqZWN0LXNlY3JldC10b2tlbg==":   "/v1/models/:id",
+		// Business segments with '.' / ':' or short words stay intact.
+		"/v1/models/qwen3.5:9b":     "/v1/models/qwen3.5:9b",
+		"/api/v1/routing/decisions": "/api/v1/routing/decisions",
+		"/health":                   "/health",
 	}
 	for in, want := range cases {
 		if got := normalisePath(in); got != want {

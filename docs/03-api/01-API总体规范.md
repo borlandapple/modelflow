@@ -341,6 +341,8 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 上述参数是第一阶段建议初始值，不是不可变协议。实际限制应通过配置和部署环境调整。
 
+**实现现状**：网关中间件链最外层 `WithBodyLimit` 以 `MOMELFLOW_SERVER_MAX_REQUEST_BODY`（默认 10485760 字节即 10MB）对所有 `/v1/**` 与 `/api/v1/**` 请求统一强制上限，`Content-Length` 超限预检返回 413，未知长度 body 由 `http.MaxBytesReader` 兜底；错误体兼容 OpenAI / Anthropic 协议，业务码 `REQUEST_TOO_LARGE`。合法的大 prompt / 模板场景请调高该配置，而非绕开限制。
+
 对于模型长任务，应支持单独配置模型超时时间。
 
 ## 4.5 JSON 规范

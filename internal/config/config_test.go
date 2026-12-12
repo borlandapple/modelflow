@@ -73,13 +73,51 @@ func TestValidateRejectsWeakKeysAndProductionDevMode(t *testing.T) {
 			wantErr: "dev_mode must be false",
 		},
 		{
+			name: "production rejects wildcard CORS",
+			cfg: Config{
+				Server:   ServerConfig{Addr: ":8080"},
+				Auth:     AuthConfig{JWTSecret: validKey},
+				Crypto:   CryptoConfig{MasterKey: validMaster},
+				Database: DatabaseConfig{Password: "pw"},
+				Security: SecurityConfig{AdminAuthEnforced: true, DevMode: false, CORSAllowOrigins: "*"},
+			},
+			goEnv:   "production",
+			wantErr: "cors_allow_origins must be an explicit origin list",
+		},
+		{
 			name: "production with strong config passes",
 			cfg: Config{
 				Server:   ServerConfig{Addr: ":8080"},
 				Auth:     AuthConfig{JWTSecret: validKey},
 				Crypto:   CryptoConfig{MasterKey: validMaster},
 				Database: DatabaseConfig{Password: "pw"},
-				Security: SecurityConfig{AdminAuthEnforced: true, DevMode: false},
+				Security: SecurityConfig{AdminAuthEnforced: true, DevMode: false, CORSAllowOrigins: "https://app.example.com"},
+			},
+			goEnv: "production",
+		},
+		{
+			// L-3：生产启用 metrics 但无 token → 默认公开泄露业务信息。
+			name: "production rejects open metrics without token",
+			cfg: Config{
+				Server:        ServerConfig{Addr: ":8080"},
+				Auth:          AuthConfig{JWTSecret: validKey},
+				Crypto:        CryptoConfig{MasterKey: validMaster},
+				Database:      DatabaseConfig{Password: "pw"},
+				Security:      SecurityConfig{AdminAuthEnforced: true, DevMode: false, CORSAllowOrigins: "https://app.example.com"},
+				Observability: ObservabilityConfig{MetricsEnabled: true, MetricsPath: "/metrics"},
+			},
+			goEnv:   "production",
+			wantErr: "metrics_token must be set",
+		},
+		{
+			name: "production accepts metrics with token",
+			cfg: Config{
+				Server:        ServerConfig{Addr: ":8080"},
+				Auth:          AuthConfig{JWTSecret: validKey},
+				Crypto:        CryptoConfig{MasterKey: validMaster},
+				Database:      DatabaseConfig{Password: "pw"},
+				Security:      SecurityConfig{AdminAuthEnforced: true, DevMode: false, CORSAllowOrigins: "https://app.example.com"},
+				Observability: ObservabilityConfig{MetricsEnabled: true, MetricsPath: "/metrics", MetricsToken: "a-strong-random-token"},
 			},
 			goEnv: "production",
 		},

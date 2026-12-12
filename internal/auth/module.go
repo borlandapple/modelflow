@@ -25,8 +25,21 @@ type Module struct {
 	admin    *handler.AdminHandler
 }
 
+// validateAuthSecret 拦截空 JWT secret 的静默兜底（L-2）。
+// 仅本地 DevMode（一键启动器/dev compose）允许使用 NewTokenIssuer 的硬编码
+// 开发密钥；其余场景必须显式配置，否则任何人可伪造含 admin 权限的 JWT。
+func validateAuthSecret(cfg *config.Config) error {
+	if cfg.Auth.JWTSecret == "" && !cfg.Security.DevMode {
+		return fmt.Errorf("auth.jwt_secret must be set unless security.dev_mode is true (refusing to use the insecure development signing key)")
+	}
+	return nil
+}
+
 // New creates the Auth module.
 func New(db *database.DB, cfg *config.Config) (*Module, error) {
+	if err := validateAuthSecret(cfg); err != nil {
+		return nil, err
+	}
 	if err := service.ConfigureArgon2Params(service.Argon2Params{
 		Memory:      uint32(cfg.Auth.PasswordArgon2MemoryKiB),
 		Iterations:  uint32(cfg.Auth.PasswordArgon2Iterations),

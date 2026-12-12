@@ -270,8 +270,8 @@ const sections = [
   { id: 'start', title: '快速开始', icon: 'magic', keywords: '安装 部署 登录 账号 密码' },
   { id: 'provider', title: 'Provider 类型速查', icon: 'connection', keywords: '火山 阿里云 百炼 智谱 GLM Kimi MiniMax 百度千帆 腾讯混元 Anthropic Claude Hy4 Agent Coding Token Plan M Plan 订阅套餐 API Key Base URL' },
   { id: 'map', title: '站点功能地图', icon: 'grid', keywords: '页面 路由 菜单 功能' },
-  { id: 'concepts', title: '核心概念', icon: 'reading', keywords: '租户 权限 路由 能力 质量 预算' },
-  { id: 'fields', title: '字段速查', icon: 'setting', keywords: '参数 配置 表单 权重 标签' },
+  { id: 'concepts', title: '核心概念', icon: 'reading', keywords: '租户 权限 路由 能力 质量 预算 告警 审计 Webhook 沙箱 画像' },
+  { id: 'fields', title: '字段速查', icon: 'setting', keywords: '参数 配置 表单 权重 标签 告警 审计 画像 沙箱' },
   { id: 'flow', title: '典型工作流', icon: 'link', keywords: '步骤 接入 调用 发布' },
   { id: 'dictionary', title: '状态字典', icon: 'doc', keywords: '状态 枚举 错误码' }
 ]
@@ -460,9 +460,18 @@ const concepts = [
     id: 'quality',
     title: '质量画像回灌',
     lines: [
-      '每次真实请求（/v1/chat/completions 与 /v1/messages）成功后质量引擎打分落库，可用 MOMELFLOW_FEATURE_QUALITY_ENGINE=false 关闭；「质量记录」看明细，「模型质量」看聚合，「质量画像」看分维度。',
+      '每次真实请求（/v1/chat/completions 与 /v1/messages）成功后质量引擎打分落库，可用 MOMELFLOW_FEATURE_QUALITY_ENGINE=false 关闭；「质量引擎」看明细，「模型质量」看聚合，「质量画像」看分维度，「沙箱作业」看代码测试状态。',
       '画像由 Worker 异步重算；样本达阈值后，平均分覆盖路由策略中的静态 quality_scores。',
       '因此修改静态质量分后可能不会立刻体现在路由结果上。'
+    ]
+  },
+  {
+    id: 'alert',
+    title: '告警与审计',
+    lines: [
+      '告警中心按预算/成本/Provider 健康/缓存命中率/路由误判率配置阈值规则，触发后由 Worker 经 Outbox 异步推送 Webhook 并自动重试。',
+      '规则新增/编辑/删除需 alert:write；系统级规则（对所有租户生效）仅由 seed/迁移管理，页面不可创建。',
+      '审计日志记录所有管理操作事件，可按事件码/分类/时间筛选、做完整性校验并导出 CSV；API Key 永久删除后历史与审计事件仍保留。'
     ]
   },
   {
@@ -580,8 +589,20 @@ const fieldSections = [
     tip: '402 基于预估成本拦截：est = input×input_price/1000 + est_output×output_price/1000，未传 max_tokens 时 est_output=512。'
   },
   {
+    name: 'alert',
+    title: '告警中心',
+    rows: [
+      { field: 'metric / 阈值', format: '指标枚举 / 数值', hint: '预算、成本突增、Provider 健康、缓存命中率、路由误判率五类指标；比较方式可选大于/小于' },
+      { field: 'Webhook URL', format: '完整 URL', hint: '触发后由 Worker 经 Outbox 异步投递并重试；投递失败查 Worker 日志' },
+      { field: 'enabled', format: '开关', hint: '停用规则不再评估；增删改需 alert:write' },
+      { field: '事件状态', format: '列表只读', hint: '已触发告警与通知投递结果；系统级规则仅由 seed/迁移管理，页面不可创建' }
+    ],
+    tip: '可 POST /api/v1/alerts/evaluate 手动跑一轮规则（有通知副作用，需 alert:write）；普通用户仅限本租户规则，跨租户被拒 403。'
+  },
+  {
     name: 'users',
     title: '用户、角色与 API Key',
+
     rows: [
       { field: 'email / full_name', format: '邮箱 / 文本', hint: '邮箱全系统唯一；编辑用户时只能改姓名' },
       { field: 'role_id', format: 'UUID 下拉', hint: '改角色立即使旧会话失效' },

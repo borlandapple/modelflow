@@ -1,7 +1,10 @@
 // Package types holds Provider domain types.
 package types
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ProviderType identifies the adapter type.
 type ProviderType string
@@ -310,6 +313,20 @@ type StreamChunk struct {
 	CachedTokens int            `json:"cached_tokens,omitempty"`
 	Final        bool           `json:"final"`
 	ProviderRaw  map[string]any `json:"provider_raw,omitempty"`
+}
+
+// SendStreamChunk sends a chunk while honoring context cancellation. Adapters
+// previously used bare `chunkCh <- ...`; if a client disconnects and the
+// consumer stops draining, a full channel buffer leaves the producer blocked
+// forever (goroutine leak). Returning false means ctx was cancelled and the
+// caller should stop producing immediately (M-7).
+func SendStreamChunk(ctx context.Context, chunkCh chan<- *StreamChunk, chunk *StreamChunk) bool {
+	select {
+	case chunkCh <- chunk:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // HealthCheckResult is the result of a Provider health probe.

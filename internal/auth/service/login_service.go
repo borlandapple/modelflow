@@ -16,10 +16,11 @@ type LoginService struct {
 	users   *repository.UserRepo
 	roles   *repository.RoleRepo
 	refresh *RefreshService
+	guard   *loginGuard // L-5：按账号失败计数与指数退避锁定
 }
 
 func NewLoginService(users *repository.UserRepo, roles *repository.RoleRepo, refresh *RefreshService) *LoginService {
-	return &LoginService{users: users, roles: roles, refresh: refresh}
+	return &LoginService{users: users, roles: roles, refresh: refresh, guard: newLoginGuard()}
 }
 
 // Login 校验 email/口令，签发 access+refresh。失败一律统一 UNAUTHORIZED（不泄露原因）。
@@ -29,19 +30,30 @@ func (s *LoginService) Login(ctx context.Context, email, password string) (*atyp
 		return nil, apperrors.New(apperrors.ErrInvalidParam, "email and password are required", nil)
 	}
 
+	// L-5：先检查该账号是否处于退避锁定。文案保持中立，避免账号枚举。
+	if locked, remaining := s.guard.check(email); locked {
+		slog.Warn("login throttled by per-account backoff", "email", email, "remaining", remaining.String())
+		return nil, apperrors.New(apperrors.ErrLoginThrottled,
+			"too many failed login attempts, please retry later", nil)
+	}
+
 	user, hash, err := s.users.GetByEmail(ctx, email)
 	if err != nil {
 		return nil, fmt.Errorf("login lookup: %w", err)
 	}
 	if user == nil || user.Status != "active" {
+		s.guard.recordFailure(email)
 		slog.Warn("failed login attempt", "email", email, "found", user != nil)
 		return nil, apperrors.New(apperrors.ErrUnauthorized, "invalid email or password", nil)
 	}
 	ok, upgraded := VerifyPassword(hash, password)
 	if !ok {
+		s.guard.recordFailure(email)
 		slog.Warn("failed login attempt", "email", email, "found", true)
 		return nil, apperrors.New(apperrors.ErrUnauthorized, "invalid email or password", nil)
 	}
+	// 口令校验通过：清零该账号的失败计数（含历史 bcrypt 升级成功场景）。
+	s.guard.recordSuccess(email)
 	// 历史 bcrypt / 旧参数 Argon2id 校验成功后静默升级；写库失败不阻断登录。
 	if upgraded != "" {
 		if err := s.users.SetPasswordHash(ctx, user.ID, upgraded); err != nil {

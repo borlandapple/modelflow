@@ -10,6 +10,7 @@ import (
 	"time"
 
 	atypes "github.com/modelflow/modelflow/internal/alert/types"
+	"github.com/modelflow/modelflow/pkg/netguard"
 )
 
 // WebhookNotifier 向外部 URL POST 告警 JSON。client 可注入便于 httptest。
@@ -20,7 +21,10 @@ type WebhookNotifier struct {
 
 func NewWebhookNotifier(client *http.Client, timeout time.Duration) *WebhookNotifier {
 	if client == nil {
-		client = &http.Client{}
+		// Default client is SSRF-guarded: internal Alertmanager/Webhook endpoints
+		// are allowed (Local), but cloud metadata endpoints are always blocked and
+		// resolved IPs are re-checked at dial time to defeat DNS rebinding.
+		client = &http.Client{Transport: netguard.GuardedTransport(nil, netguard.Local)}
 	}
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -32,6 +36,9 @@ func NewWebhookNotifier(client *http.Client, timeout time.Duration) *WebhookNoti
 func (n *WebhookNotifier) Send(ctx context.Context, url string, payload *atypes.WebhookPayload) error {
 	if url == "" {
 		return fmt.Errorf("empty webhook url")
+	}
+	if err := netguard.ValidateOutboundURL(url, netguard.Local); err != nil {
+		return fmt.Errorf("unsafe webhook url: %w", err)
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

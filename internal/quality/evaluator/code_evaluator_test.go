@@ -126,6 +126,43 @@ func TestCodeCompileToolchainMissing(t *testing.T) {
 	}
 }
 
+// M-6: limitedBuffer caps output memory; sanitizedEnv drops sensitive vars.
+func TestLimitedBufferCapsOutput(t *testing.T) {
+	l := &limitedBuffer{max: 8}
+	n, _ := l.Write([]byte("12345678901234567890"))
+	if n != 20 {
+		t.Errorf("Write must report full consumption to avoid child blocking, got %d", n)
+	}
+	if got := l.String(); got != "12345678" {
+		t.Errorf("buffer = %q, want first 8 bytes", got)
+	}
+	// 后续写入不应继续增长。
+	_, _ = l.Write([]byte("more"))
+	if len(l.buf) != 8 {
+		t.Errorf("buffer grew beyond cap: %d", len(l.buf))
+	}
+}
+
+func TestSanitizedEnvDropsSecrets(t *testing.T) {
+	t.Setenv("MOMELFLOW_AUTH_JWT_SECRET", "super-secret-value")
+	t.Setenv("MOMELFLOW_CRYPTO_MASTER_KEY", "another-secret")
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	env := sanitizedEnv("GOPROXY=off", "GOMAXPROCS=1")
+	joined := strings.Join(env, "\n")
+	for _, leak := range []string{"super-secret-value", "another-secret", "MOMELFLOW_AUTH_JWT_SECRET", "MOMELFLOW_CRYPTO_MASTER_KEY"} {
+		if strings.Contains(joined, leak) {
+			t.Errorf("sanitizedEnv leaked %q: %v", leak, env)
+		}
+	}
+	if !strings.Contains(joined, "PATH=/usr/bin:/bin") {
+		t.Errorf("PATH missing from sanitized env: %v", env)
+	}
+	if !strings.Contains(joined, "GOPROXY=off") || !strings.Contains(joined, "GOMAXPROCS=1") {
+		t.Errorf("required compile flags missing: %v", env)
+	}
+}
+
 func TestInferLanguageAndNormalize(t *testing.T) {
 	cases := []struct {
 		code string

@@ -13,6 +13,7 @@ import (
 	"github.com/modelflow/modelflow/internal/provider/service"
 	"github.com/modelflow/modelflow/internal/provider/types"
 	apperrors "github.com/modelflow/modelflow/pkg/errors"
+	"github.com/modelflow/modelflow/pkg/netguard"
 	"github.com/modelflow/modelflow/pkg/response"
 	"github.com/modelflow/modelflow/pkg/validate"
 )
@@ -164,6 +165,13 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 		response.Fail(w, apperrors.New(apperrors.ErrInvalidParam, "base_url is required", nil))
 		return
 	}
+	// SSRF guard: reject unsafe schemes / cloud metadata endpoints at write time.
+	// Private/loopback hosts are allowed (Ollama / local vLLM), but are re-checked
+	// against resolved IPs by the adapter's guarded transport at request time.
+	if err := netguard.ValidateOutboundURL(body.BaseURL, netguard.Local); err != nil {
+		response.Fail(w, apperrors.New(apperrors.ErrInvalidParam, "invalid base_url: "+err.Error(), nil))
+		return
+	}
 
 	cfg := &types.ProviderConfig{
 		TenantID:     body.TenantID,
@@ -254,6 +262,10 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 		cfg.Name = body.Name
 	}
 	if body.BaseURL != "" {
+		if err := netguard.ValidateOutboundURL(body.BaseURL, netguard.Local); err != nil {
+			response.Fail(w, apperrors.New(apperrors.ErrInvalidParam, "invalid base_url: "+err.Error(), nil))
+			return
+		}
 		cfg.BaseURL = body.BaseURL
 	}
 	if body.Description != "" {

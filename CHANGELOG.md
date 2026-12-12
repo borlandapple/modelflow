@@ -5,6 +5,70 @@
 
 ## [Unreleased]
 
+### 安全修复：低危漏洞批量加固（2026-12-11）
+
+- **[低危 L-1] 移除空转的 PasswordPepper 配置项**：该配置自定义起从未参与 Argon2id 哈希，属"声明未落实"的误导项。从 `SecurityConfig` 与 env 绑定移除（保留日志脱敏关键词），不改动哈希链路以免存量口令失效。同步 `.env.example` 与配置规范标注已废弃。
+- **[低危 L-2] JWT 开发兜底密钥仅 DevMode 可用**：`auth.New` 新增 `validateAuthSecret`，非 DevMode 且 `auth.jwt_secret` 为空时拒绝启动，杜绝静默使用硬编码 `devJWTSecret` 被任意伪造 admin JWT；一键包/dev compose 仍显式允许。新增 `internal/auth/module_test.go`。
+- **[低危 L-3] 生产强制 /metrics Bearer token**：`config.validate` 的生产分支要求启用 metrics 时必须设置 `observability.metrics_token`（否则拒绝启动）；`docker-compose.yml` 为 api 服务补齐 `MOMELFLOW_METRICS_TOKEN`/`METRICS_PATH` 透传（worker 已有）。新增 config 校验用例。
+- **[低危 L-4] API Key 禁止访问控制面**：`NewAuth` 对 `PrincipalType=="api_key"` 的 `/api/v1/**` 请求一律 403（公开路径 `/api/v1/config/public` 与数据面 `/v1/**` 不受影响），避免 API Key 继承 owner 全权限后泄露等同 admin 凭据。新增 `apikey_scope_test.go`。
+- **[低危 L-5] 登录按账号失败计数与指数退避**：新增 `loginGuard`（按 email 计数、5 次后锁定、30s 起指数翻倍至 30min、成功清零、容量上限+惰性清理），`LoginService` 接入后对锁定请求返回 429 `LOGIN_THROTTLED`，handler 补 `Retry-After: 30`。错误文案保持中立避免账号枚举。新增 `login_guard_test.go`。
+- **[低危 F-9] init-linux.sh 移除 eval 注入面**：`run()` 改为接收命令数组直接执行，`MF_APP_USER`/`MF_APP_HOME` 等外部变量仅作独立参数传入，含引号/分号不再被 shell 解析。已用 PATH 探针验证恶意变量只作单参数、不执行命令。
+- **[低危 F-11] CI workflow 最小权限**：`ci.yml` 与 `ci-frontend.yml` 顶层声明 `permissions: contents: read`，避免 fork PR 触发的测试代码继承仓库 token 默认写权限。
+- 验证：全量 `go build`/`go test`、前端 `vue-tsc`/`npm test`、4 个 compose/workflow YAML 语法校验通过。**未打包**（按约定，仅在明确要求时打包）。
+
+### 安全修复：中危漏洞批量加固（2026-12-11）
+
+- **[中危 M-3] 控制面错误响应回显内部细节**：`pkg/response.Fail` 对 5xx 与未知错误统一输出 `internal server error`，仅保留稳定的 4xx AppError 消息；真实错误只写服务端日志。对齐数据面 `safePublicMessage` 口径，杜绝 SQL 片段/文件路径/上游响应体经管理 API 泄漏。新增 `TestFailHidesInternalDetail`。
+- **[中危 M-4] 日志脱敏对 error 类型失效**：`internal/logging/redact.go` 的内容级正则脱敏此前仅覆盖 `KindString`，而全项目 `slog.Error(..., "error", err)` 的 err 是 `KindAny`，导致上游错误体里的 `Bearer`/`sk-`/`api_key=` 明文落盘。改为对 `KindAny`/`KindLogValuer` 解析后按字符串脱敏，并递归进入 group。新增 `TestRedactErrorAttrs`/`TestRedactErrorGroupAndPlainError`。
+- **[中危 M-5] 请求体大小限制全局生效**：网关中间件链最外层新增 `gwmw.WithBodyLimit`，`Content-Length` 预检超限直接 413（OpenAI/Anthropic 兼容错误体），未知长度 body 由 `http.MaxBytesReader` 硬上限兜底；`DecodeJSON` 将超限映射为 `ErrRequestBodyTooLarge`（413）。覆盖 `/v1/**` 与 `/api/v1/**`。新增 `bodylimit_test.go`。
+- **[中危 M-6] 代码质量编译检查加固**：`internal/quality/evaluator/checkGo` 不再继承完整宿主环境（新增 `sanitizedEnv`，只保留 PATH/HOME/TMPDIR 等），阻断 JWT/主密钥/DB 口令外泄给不可信代码的编译子进程；`GOPROXY=off`、`GOMAXPROCS=1`；三语言检查的 stderr 改用带 256 KiB 硬上限的 `limitedBuffer`，防止诱导生成的超长编译错误打爆内存。新增 `TestLimitedBufferCapsOutput`/`TestSanitizedEnvDropsSecrets`。
+- **[中危 M-7] 流式 chunkCh 裸发送 goroutine 泄漏**：新增 `types.SendStreamChunk`（`select` + `ctx.Done()`），替换 openai_compatible/anthropicpayg/ollama 三个 adapter 中全部裸 `chunkCh <-`，客户端断开且缓冲区满时生产者不再永久阻塞。新增 `internal/provider/types/stream_test.go`。
+- **[中危 F-7] CORS 通配符收紧**：`pkg/middleware.WithCORS` 改为对逗号分隔 origin 列表做精确匹配、命中才回显并加 `Vary: Origin`，始终不设 `Access-Control-Allow-Credentials`；`config.validate` 在生产环境拒绝 `cors_allow_origins=*`。`.env.example` 默认改为具体的 localhost origin。新增 `middleware_test.go` 与生产 CORS 校验用例。
+- **[中危 F-8] 可观测性部署加固**：`compose.observability.yml` 移除 Prometheus `--web.enable-lifecycle`、Grafana 口令取消 `:-admin` 回退、9090/3000 端口仅绑定 `127.0.0.1`。
+- 验证：全量 `go build`/`go test`、前端 `vue-tsc`/`npm test` 通过。**未打包**（按约定，仅在明确要求时打包）。
+
+### 安全修复：指标基数无界增长与出站 SSRF（2026-12-11）
+
+- **[高危] 指标基数无界增长（内存耗尽）**：`internal/observability/metrics` 的 CounterVec/GaugeVec/HistogramVec 新增 series 上限（`DefaultMaxSeries=10000`），超出后新 label 组合归入固定 `:overflow` 序列，从根本上阻止调用方可控 label（任意 URL 路径段、model 名等）撑爆内存。`normalisePath` 增加长不透明 token（≥20 位 URL-safe 字符，含 base64 填充）折叠为 `:id`，同时保留 `qwen3.5:9b` 等业务段。新增 `TestVecSeriesCap`/`TestNormalisePathOpaqueSegments`。
+- **[高危] 出站 SSRF**：新增 `pkg/netguard`，提供 `ValidateOutboundURL`（scheme 白名单、禁 userinfo、IP 字面量私网/回环/链路本地拦截）与 `GuardedDialContext`/`GuardedTransport`（连接时校验 DNS 解析出的 IP，防 DNS rebinding 与跨主机重定向）。云元数据地址（169.254.169.254、fd00:ec2::254、100.100.100.200、169.254.170.2）无条件拦截。`Local` 策略保留 Ollama/内网 Alertmanager 能力但依旧封禁元数据。
+  - 告警 Webhook（`internal/alert/service/notifier.go`、`internal/worker/handler/webhook.go`）写入与投递双重校验 + 守卫 transport；Provider base_url（`internal/provider/handler/handlers.go`）创建/更新时校验；三个直连 adapter、`platform.NewHTTPClient` 与 OTLP exporter 统一使用守卫 transport。
+  - 测试：`pkg/netguard` 全分支、`TestWebhookNotifierRejectsUnsafeURL`；provider/adapter 与 alert/worker 全量测试通过。
+- 只读审计同步：本轮仍确认中低危未修复项（数据面请求体无上限、流式 chunkCh 裸发送、内部错误回显、一键包默认口令），本次仅处理两个高危项。仅代码+测试+文档变更，未打包。
+
+### README 新增「如何使用」章节（2026-12-11）
+
+- 在「快速开始」之后新增「如何使用」：接入 Provider 并同步模型（按量/订阅 Key 区分、Ollama 本地端点）→ 创建数据面 API Key（`mf_` 前缀、仅存哈希、立即复制）→ 首个 `curl` 请求（`model` 三种写法、`/v1/models` 查询、流式 `include_usage`）→ OpenAI SDK（Python/JS，`base_url` 以 `/v1` 结尾）→ Claude Code / Anthropic `POST /v1/messages`（`ANTHROPIC_BASE_URL` 接入）。全部口径取自 HELP.md §4 与 02/12 用户指南，保持纯 Markdown。
+- 目录同步新增 5 个子锚点；校验 35 个相对链接 0 失效、17 个锚点全匹配、代码块外无 HTML 标签。仅文档更新，未打包。
+
+### README 头部改为全兼容纯 Markdown（2026-12-11）
+
+- 移除 `<div align="center">` 居中标签（部分 Markdown 预览器会显示为字面文本），改用标准一级标题。
+- 六个外链徽章图片（CI/CI Frontend/Version/Go/Vue/License）改为纯文字 + 链接形式，避免离线或受限预览环境出现「图片加载失败」。信息量不变：CI 状态链接指向本仓库 Actions workflow，版本/技术栈/许可证以文本与本地相对链接呈现。
+- 校验：代码块外无 HTML 标签、26 个相对链接 0 失效、目录锚点全匹配。仅文档展示层调整，无功能变更，未打包。
+
+### macOS 一键启动包（.dmg / universal，2026-12-11）
+
+- **新增 `scripts/package-mac.sh`**：交叉编译 `darwin/arm64` + `darwin/amd64` 四个二进制（launcher/api/migrate/worker），`lipo` 合成 universal，组装 `ModelFlow.app`（`Contents/MacOS` 放二进制 + `web/dist` + `migrations`，`Info.plist` 声明 `CFBundleExecutable`），`hdiutil create -format UDZO` 生成可拖进 Applications 的 `release/mac-launcher/ModelFlow-<VER>.dmg`。DMG 内附「停止 ModelFlow.command」与 Applications 快捷方式。需在 macOS 上运行（`lipo`/`hdiutil`）。
+- **launcher 跨平台**：`cmd/launcher/main.go` 新增 `binName()`（Windows 带 `.exe`、macOS/Linux 无后缀），替换完整性检查与 migrate/api/worker 启动路径中所有硬编码 `.exe`；新增 `inAppBundle()` 从路径自动识别 `.app` 形态，避免 Finder 启动时 stdin 立即 EOF 导致误杀 api/worker——应用形态下 `waitForExit` 只等 SIGTERM，停止由 `.command` 脚本触发。新增 `stateDir()`：macOS 把 `.env`/`launcher.log` 写到 `~/Library/Application Support/ModelFlow`（不进 bundle，升级覆盖不丢密钥），其余平台保持同目录行为，`MOMELFLOW_STATE_DIR` 可覆盖；相应调整配置读取与日志路径并补建目录。
+- **测试**：新增 `TestBinNameFor`（windows/darwin/linux）、`TestHasArg`、`TestInAppBundle`、`TestStateDirOverride`；`go build` 三平台（windows/amd64、darwin/arm64/amd64）与 launcher 全量测试通过；`bash -n scripts/package-mac.sh` 通过。
+- **文档**：README 顶部定位语改「Windows 与 macOS 通用二进制一键包」并新增 macOS `.app` 快速开始段；HELP.md §1.1 新增「方式 A2：macOS 双击启动包」；`01-快速开始.md` 构建说明补 `package-mac.sh`。**未打包**（按约定），`.dmg` 需在用户 Mac 上运行脚本生成。
+- 新增 `scripts/launcher-README-mac.txt`（包内说明模板：安装放行、状态文件位置、停止方式、端口/离线镜像/路由验证）。
+
+### README 快速开始按平台拆分（2026-12-11）
+
+- 快速开始原「开发者方式」未标注适用平台，改为三段式：Windows 一键启动 → **Linux 与 macOS（Docker Compose 全栈）** → 源码开发模式（可选），与 `01-快速开始.md` 的 Compose 口径对齐。
+- Linux/macOS 段补全前端构建、迁移、种子数据、全栈启动与 `/health` 验收，并给出三个必填环境变量的随机值生成方式；补充 Compose v2 与旧版 `docker-compose` 的差异提示、一键包与 Compose 二选一说明。
+- 修正原种子数据命令路径错误（`cd deployments` 后误用 `migrations/seed_admin.sql`），改用根目录 `make seed`。仅文档更新，无功能变更，未打包。
+
+### 最新功能清单梳理与帮助文档同步（2026-12-11）
+
+- 以站点帮助页「功能地图」（27 个页面）与前端实际菜单为权威，复核并补全帮助文档，消除功能清单与实现不一致。
+- **HELP.md**：`§1.3 界面总览` 按 7 个分组重写为完整 27 页清单，补齐此前缺失的模型能力、路由隐私、质量引擎、质量画像、沙箱作业、告警中心、审计日志；`§3` 新增告警中心（3.8）与审计日志（3.9）操作小节并把质量节扩展为「引擎/模型质量/画像/沙箱」（3.6），后续小节顺延；页首「最后更新」改为 2026-12-11；`§6.1` 环境变量表补入限流/并发/自动迁移/OTel/metrics/Worker 指标/特性开关等 13 项运维变量。所有变量名与默认值经 `config.go` 与 `.env.example` 核对。
+- **08-管理后台操作指南**：页面速查补齐模型能力、路由隐私、质量画像、沙箱作业、告警中心、审计日志；修正路由策略「保存即生效」为「保存 draft → 发布生效」。
+- **15-user-guide/README.md**：「我该读哪篇」新增告警/沙箱/审计入口；平台一句话补 27 页清单并指向 HELP.md §1.3。
+- **站点帮助页（Vue）**：`HelpIndex` 核心概念修正「质量记录」→「质量引擎」并补入沙箱/画像说明、新增「告警与审计」概念条目、字段速查新增「告警中心」分组（指标/阈值/Webhook/事件），侧栏搜索关键词补入告警/审计/画像/沙箱；`HelpTroubleshooting` 质量章节更名为「质量、沙箱与告警」，新增告警不触发/Webhook 收不到的排错条目与症状速查卡，修正「质量记录」→「质量引擎」。`HelpApi` 端点清单经复核已完整（告警 5 端点、模板 5 端点、审计 4 端点、API Key 永久删除均在），无需改动；页面出现的全部 `MOMELFLOW_*` 变量经 `config.go` 核对真实存在。
+- 校验：HELP.md 与管理后台指南的全部相对链接有效、章节编号连续、目录锚点匹配；前端 `vue-tsc --noEmit` 通过。仅文档更新，无功能变更，未打包。
+
 ### 安全修复：管理端点跨租户越权（2026-12-01）
 
 - **根因**：应用 DB 账号为 SUPERUSER + BYPASSRLS，RLS 不生效，租户隔离完全依赖 handler 层解析。此前 5 处 handler 直接取请求方传入的 `tenant_id`，低权角色可跨租户读写。

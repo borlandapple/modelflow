@@ -3,10 +3,17 @@ package response
 
 import (
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 
 	apperrors "github.com/modelflow/modelflow/pkg/errors"
 )
+
+// genericInternalMessage is the only detail control-plane clients learn about
+// a 5xx / unknown error. Internal causes (SQL fragments, file paths, upstream
+// response bodies) stay in server logs (M-3).
+const genericInternalMessage = "internal server error"
 
 // Response is the unified JSON envelope for all API responses.
 type Response struct {
@@ -55,19 +62,36 @@ func Created(w http.ResponseWriter, data any) {
 	})
 }
 
-// Fail writes an AppError response with the appropriate HTTP status.
+// Fail writes an error response with the appropriate HTTP status.
+//
+// Only stable 4xx AppError messages are echoed to clients. 5xx AppErrors and
+// unknown/plain errors are reduced to a generic message so SQL fragments, file
+// paths and upstream response bodies never leak through the control plane
+// (M-3). Full error detail is logged server-side only. The data plane already
+// applies the equivalent policy in gateway/handler.safePublicMessage.
 func Fail(w http.ResponseWriter, err error) {
-	var appErr *apperrors.AppError
-	if e, ok := err.(*apperrors.AppError); ok {
-		appErr = e
-	} else {
-		appErr = apperrors.New(apperrors.ErrInternal, err.Error(), err)
+	status, code, message := publicError(err)
+	if message == genericInternalMessage {
+		// Log the real cause for operators; the client sees only the generic text.
+		slog.Error("control plane request failed", "error", err)
 	}
-
-	writeJSON(w, appErr.HTTPStatus(), Response{
-		Code:    string(appErr.Code),
-		Message: appErr.Message,
+	writeJSON(w, status, Response{
+		Code:    code,
+		Message: message,
 	})
+}
+
+// publicError maps err to a client-safe (status, code, message) triple.
+func publicError(err error) (int, string, string) {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) && appErr != nil {
+		status := appErr.HTTPStatus()
+		if status >= 400 && status < 500 {
+			return status, string(appErr.Code), appErr.Message
+		}
+		return status, string(appErr.Code), genericInternalMessage
+	}
+	return http.StatusInternalServerError, string(apperrors.ErrInternal), genericInternalMessage
 }
 
 // FailWithStatus writes an error response with explicit HTTP status.

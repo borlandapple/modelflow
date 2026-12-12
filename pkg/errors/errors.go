@@ -17,6 +17,9 @@ const (
 	ErrForbidden    ErrorCode = "FORBIDDEN"
 	ErrNotFound     ErrorCode = "NOT_FOUND"
 	ErrInternal     ErrorCode = "INTERNAL_ERROR"
+	// ErrRequestBodyTooLarge maps to HTTP 413 (M-5 request body cap).
+	// Wire code REQUEST_TOO_LARGE matches docs/03-api/01 error-code table.
+	ErrRequestBodyTooLarge ErrorCode = "REQUEST_TOO_LARGE"
 
 	// Provider errors
 	ErrProviderUnavailable ErrorCode = "PROVIDER_UNAVAILABLE"
@@ -41,6 +44,8 @@ const (
 
 	// Security errors
 	ErrPromptInjection ErrorCode = "PROMPT_INJECTION_DETECTED"
+	// ErrLoginThrottled maps to HTTP 429 (L-5 per-account login backoff).
+	ErrLoginThrottled ErrorCode = "LOGIN_THROTTLED"
 )
 
 // ErrorLevel indicates the severity for logging.
@@ -142,6 +147,8 @@ func (e *AppError) HTTPStatus() int {
 	switch e.Code {
 	case ErrInvalidParam, ErrPromptOptimization:
 		return 400
+	case ErrRequestBodyTooLarge:
+		return 413
 	case ErrUnauthorized:
 		return 401
 	case ErrForbidden, ErrPromptInjection:
@@ -156,7 +163,7 @@ func (e *AppError) HTTPStatus() int {
 		return 402
 	case ErrBudgetConflict:
 		return 409
-	case ErrProviderRateLimited:
+	case ErrProviderRateLimited, ErrLoginThrottled:
 		return 429
 	case ErrProviderUnavailable, ErrProviderTimeout:
 		return 503
@@ -167,7 +174,7 @@ func (e *AppError) HTTPStatus() int {
 
 func defaultRetryable(code ErrorCode) bool {
 	switch code {
-	case ErrProviderTimeout, ErrProviderRateLimited, ErrProviderUnavailable, ErrBudgetConflict:
+	case ErrProviderTimeout, ErrProviderRateLimited, ErrProviderUnavailable, ErrBudgetConflict, ErrLoginThrottled:
 		return true
 	default:
 		return false
@@ -178,7 +185,7 @@ func defaultLevel(code ErrorCode) ErrorLevel {
 	switch code {
 	case ErrUnauthorized, ErrForbidden, ErrInvalidParam, ErrNotFound, ErrBudgetExceeded:
 		return LevelInfo
-	case ErrProviderTimeout, ErrProviderRateLimited, ErrPromptOptimization:
+	case ErrProviderTimeout, ErrProviderRateLimited, ErrPromptOptimization, ErrLoginThrottled:
 		return LevelWarning
 	case ErrProviderUnavailable, ErrQualityFailed, ErrNoCandidateModel, ErrRoutingDisabled:
 		return LevelError

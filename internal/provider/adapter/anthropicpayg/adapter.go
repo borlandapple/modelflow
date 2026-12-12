@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelflow/modelflow/internal/platform"
 	iface "github.com/modelflow/modelflow/internal/provider/interface"
 	"github.com/modelflow/modelflow/internal/provider/retry"
 	"github.com/modelflow/modelflow/internal/provider/service"
@@ -57,7 +58,7 @@ func New(baseURL string, timeout time.Duration) *Adapter {
 	return &Adapter{
 		name:         string(types.ProviderTypeAnthropicPayg),
 		baseURL:      strings.TrimRight(baseURL, "/"),
-		httpClient:   &http.Client{Timeout: timeout},
+		httpClient:   platform.NewHTTPClient(timeout),
 		staticModels: types.AnthropicPaygModels(),
 	}
 }
@@ -419,7 +420,9 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 				} `json:"delta"`
 			}
 			if err := json.Unmarshal(payload, &ev); err == nil && ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
-				chunkCh <- &types.StreamChunk{Delta: ev.Delta.Text}
+				if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{Delta: ev.Delta.Text}) {
+					return ctx.Err()
+				}
 			}
 			return nil
 		case "message_delta":
@@ -438,12 +441,14 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 			}
 			return nil
 		case "message_stop":
-			chunkCh <- &types.StreamChunk{
+			if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{
 				FinishReason: mapStopReason(stopReason),
 				InputTokens:  inputTokens,
 				OutputTokens: outputTokens,
 				CachedTokens: cachedTokens,
 				Final:        true,
+			}) {
+				return ctx.Err()
 			}
 			finished = true
 			return nil
@@ -493,12 +498,14 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 	// a final chunk so callers always receive one. Do not duplicate it when the
 	// upstream already emitted message_stop.
 	if !finished {
-		chunkCh <- &types.StreamChunk{
+		if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{
 			FinishReason: mapStopReason(stopReason),
 			InputTokens:  inputTokens,
 			OutputTokens: outputTokens,
 			CachedTokens: cachedTokens,
 			Final:        true,
+		}) {
+			return ctx.Err()
 		}
 	}
 	return nil

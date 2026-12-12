@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,6 +66,43 @@ func TestRedactHandler(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "hunter2") || strings.Contains(buf.String(), "sk-abc123") {
 		t.Errorf("sensitive value leaked: %s", buf.String())
+	}
+}
+
+// TestRedactErrorAttrs verifies M-4: error values (carried as slog.KindAny)
+// must not bypass content-level credential redaction. The project logs errors
+// via slog.Error(..., "error", err) everywhere, so this is the common path.
+func TestRedactErrorAttrs(t *testing.T) {
+	var buf bytes.Buffer
+	handler := NewRedactHandler(slog.NewJSONHandler(&buf, nil))
+	logger := slog.New(handler)
+
+	err := fmt.Errorf("upstream call failed: Bearer sk-abcdefghijkl api_key=secretvalue123")
+	logger.Error("provider error", "error", err)
+
+	out := buf.String()
+	for _, leak := range []string{"sk-abcdefghijkl", "secretvalue123", "Bearer sk-abcdefghijkl"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("error attr leaked %q: %s", leak, out)
+		}
+	}
+	if !strings.Contains(out, RedactedValue) {
+		t.Errorf("expected redaction marker in output: %s", out)
+	}
+}
+
+func TestRedactErrorGroupAndPlainError(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(NewRedactHandler(slog.NewJSONHandler(&buf, nil)))
+	logger.Error("grouped",
+		slog.Group("detail", "cause", errors.New("password=supersecret123 from upstream")),
+		"error", errors.New("password=hunter2 from upstream"),
+	)
+	out := buf.String()
+	for _, leak := range []string{"supersecret123", "hunter2"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("leaked %q: %s", leak, out)
+		}
 	}
 }
 

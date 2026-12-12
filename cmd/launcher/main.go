@@ -1,8 +1,8 @@
-// Command launcher 是 ModelFlow AI 的一键启动器（Windows 双击即用）。
+// Command launcher 是 ModelFlow AI 的一键启动器（Windows 双击即用，macOS 见 .app 包）。
 //
 // 流程：检查 Docker → 就绪 PostgreSQL 容器 → 迁移 → 种子数据 → 启动 api + worker → 打开浏览器。
-// 所有文件在启动器同目录：modelflow-api.exe / modelflow-worker.exe / modelflow-migrate.exe /
-// web/dist / migrations / .env(可选)。
+// 所有文件在启动器同目录：modelflow-api[_exe] / modelflow-worker[_exe] / modelflow-migrate[_exe] /
+// web/dist / migrations / .env(可选)。二进制后缀随平台变化：Windows 为 .exe，macOS/Linux 无后缀。
 // 退出启动器（回车或 Ctrl+C）会一并停止 api 与 worker 子进程。
 package main
 
@@ -70,12 +70,20 @@ func stopManaged() {
 	}
 }
 
+// appMode：作为 macOS .app 从 Finder 启动时为 true。
+// 此时 stdin 不是终端（读回车会立刻 EOF），退出控制改走原生对话框/SIGTERM。
+var appMode bool
+
 func main() {
 	dir := exeDir()
 	fmt.Println("==============================================")
 	fmt.Println("  ModelFlow AI 一键启动")
 	fmt.Println("==============================================")
-	noOpen := len(os.Args) > 1 && os.Args[1] == "-no-open"
+	args := os.Args[1:]
+	// 从 .app 包内启动时自动进入应用形态（Finder 双击时 stdin 非终端、无控制台窗口）。
+	// -app 作为显式覆盖，便于测试与非标准目录部署。
+	appMode = hasArg(args, "-app") || inAppBundle(dir)
+	noOpen := hasArg(args, "-no-open")
 
 	if err := run(dir, noOpen); err != nil {
 		fmt.Println()
@@ -94,8 +102,10 @@ func main() {
 }
 
 func run(dir string, noOpen bool) error {
-	// 0. 文件完整性（worker.exe 缺失时降级为警告，兼容旧包）
-	for _, need := range []string{"modelflow-api.exe", "modelflow-migrate.exe", "web/dist/index.html", "migrations"} {
+	// 0. 文件完整性（worker 缺失时降级为警告，兼容旧包）
+	for _, need := range []string{
+		binName("modelflow-api"), binName("modelflow-migrate"), "web/dist/index.html", "migrations",
+	} {
 		if _, err := os.Stat(filepath.Join(dir, need)); err != nil {
 			return fmt.Errorf("缺少 %s（发布包不完整）", need)
 		}
@@ -118,7 +128,7 @@ func run(dir string, noOpen bool) error {
 
 	// 3. 迁移
 	fmt.Println("· 初始化/检查数据库结构 ...")
-	if out, err := runCmdEnv(dir, dbEnv(cfg), filepath.Join(dir, "modelflow-migrate.exe"), "--action=migrate"); err != nil {
+	if out, err := runCmdEnv(dir, dbEnv(cfg), filepath.Join(dir, binName("modelflow-migrate")), "--action=migrate"); err != nil {
 		return fmt.Errorf("数据库迁移失败: %v\n%s", err, out)
 	}
 
@@ -224,13 +234,19 @@ func waitPgReady(cfg *config) error {
 	return fmt.Errorf("数据库 60 秒内未就绪")
 }
 
+func logPath(dir string) string {
+	return filepath.Join(stateDir(dir), "launcher.log")
+}
+
 func startAPI(dir string, cfg *config, base string) error {
-	logFile, err := os.OpenFile(filepath.Join(dir, "launcher.log"),
+	_ = os.MkdirAll(stateDir(dir), 0o700)
+	logFile, err := os.OpenFile(logPath(dir),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		logFile = nil
 	}
-	api := exec.Command(filepath.Join(dir, "modelflow-api.exe"))
+	apiBin := binName("modelflow-api")
+	api := exec.Command(filepath.Join(dir, apiBin))
 	api.Dir = dir
 	api.Env = append(os.Environ(), apiEnv(cfg)...)
 	if logFile != nil {
@@ -238,7 +254,7 @@ func startAPI(dir string, cfg *config, base string) error {
 		api.Stderr = io.MultiWriter(logFile)
 	}
 	if err := api.Start(); err != nil {
-		return fmt.Errorf("无法启动 modelflow-api.exe: %v", err)
+		return fmt.Errorf("无法启动 %s: %v", apiBin, err)
 	}
 	track(api)
 	fmt.Println("· 等待服务就绪 ...")
@@ -249,20 +265,22 @@ func startAPI(dir string, cfg *config, base string) error {
 		time.Sleep(1 * time.Second)
 	}
 	_ = api.Process.Kill()
-	out, _ := os.ReadFile(filepath.Join(dir, "launcher.log"))
+	out, _ := os.ReadFile(logPath(dir))
 	return fmt.Errorf("服务 30 秒内未就绪，详见 launcher.log:\n%s", lastLines(string(out), 8))
 }
 
 // startWorker 启动后台 Worker（结算补偿、画像重算、告警 Webhook、沙箱作业）。
 // worker 无 HTTP 端口，只要 Start 成功即可；日志与 API 汇入同一 launcher.log。
-// worker.exe 缺失（旧版包）时只打印警告，不阻断 API 启动。
+// worker 二进制缺失（旧版包）时只打印警告，不阻断 API 启动。
 func startWorker(dir string, cfg *config) {
-	workerExe := filepath.Join(dir, "modelflow-worker.exe")
+	workerBin := binName("modelflow-worker")
+	workerExe := filepath.Join(dir, workerBin)
 	if _, err := os.Stat(workerExe); err != nil {
-		fmt.Println("· [警告] 未找到 modelflow-worker.exe，后台任务（补偿/画像/告警通知/沙箱）不会执行")
+		fmt.Printf("· [警告] 未找到 %s，后台任务（补偿/画像/告警通知/沙箱）不会执行\n", workerBin)
 		return
 	}
-	logFile, err := os.OpenFile(filepath.Join(dir, "launcher.log"),
+	_ = os.MkdirAll(stateDir(dir), 0o700)
+	logFile, err := os.OpenFile(logPath(dir),
 		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		logFile = nil
@@ -275,7 +293,7 @@ func startWorker(dir string, cfg *config) {
 		w.Stderr = io.MultiWriter(logFile)
 	}
 	if err := w.Start(); err != nil {
-		fmt.Printf("· [警告] 无法启动 modelflow-worker.exe: %v（后台任务不可用）\n", err)
+		fmt.Printf("· [警告] 无法启动 %s: %v（后台任务不可用）\n", workerBin, err)
 		return
 	}
 	track(w)
@@ -294,7 +312,7 @@ func workerEnv(cfg *config) []string {
 // --- 配置 ---
 
 func loadOrInitConfig(dir string) (*config, error) {
-	envPath := filepath.Join(dir, ".env")
+	envPath := filepath.Join(stateDir(dir), ".env")
 	vals := map[string]string{}
 	if b, err := os.ReadFile(envPath); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
@@ -375,6 +393,9 @@ func loadOrInitConfig(dir string) (*config, error) {
 		setDefaults = append(setDefaults, "MOMELFLOW_AUTH_JWT_SECRET="+cfg.jwtSecret)
 	}
 	if len(setDefaults) > 0 {
+		if err := os.MkdirAll(filepath.Dir(envPath), 0o700); err != nil {
+			return nil, fmt.Errorf("无法创建状态目录 %s: %w", filepath.Dir(envPath), err)
+		}
 		f, err := os.OpenFile(envPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, fmt.Errorf("无法写入 %s: %w", envPath, err)
@@ -432,6 +453,21 @@ func apiEnv(cfg *config) []string {
 
 // --- 小工具 ---
 
+// binName 按当前平台返回发布包内二进制的文件名。
+// Windows 构建带 .exe 后缀（package-win.sh），macOS/Linux 无后缀。
+// 用 runtime.GOOS 而非编译期常量，便于在单测里验证跨平台分支。
+func binName(base string) string {
+	return binNameFor(base, runtime.GOOS)
+}
+
+// binNameFor 是 binName 的可测版本，显式接收 goos。
+func binNameFor(base, goos string) string {
+	if goos == "windows" {
+		return base + ".exe"
+	}
+	return base
+}
+
 func exeDir() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -439,6 +475,24 @@ func exeDir() string {
 		return wd
 	}
 	return filepath.Dir(exe)
+}
+
+// stateDir 返回可写状态目录（.env、launcher.log）。
+// Windows/Linux 一键包：与二进制同目录（保持既有行为与升级说明）。
+// macOS .app：放到 ~/Library/Application Support/ModelFlow，原因：
+//   1) 拖进 /Applications 后 bundle 不应被写入（升级替换会清掉状态）；
+//   2) 0644 的 .env 放在应用包里不符合 macOS 数据规范。
+// 可用 MOMELFLOW_STATE_DIR 覆盖，便于测试与自定义部署。
+func stateDir(binDir string) string {
+	if v := strings.TrimSpace(os.Getenv("MOMELFLOW_STATE_DIR")); v != "" {
+		return v
+	}
+	if runtime.GOOS == "darwin" {
+		if base, err := os.UserConfigDir(); err == nil && base != "" {
+			return filepath.Join(base, "ModelFlow")
+		}
+	}
+	return binDir
 }
 
 func runCmd(dir, name string, args ...string) (string, error) {
@@ -509,25 +563,59 @@ func lastLines(s string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// pause 保留给失败分支：等回车后退出（此时通常没有子进程需要清理）。
+// hasArg 判断参数列表中是否包含指定标志。
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+// inAppBundle 判断启动器是否从 macOS .app 包内运行。
+// .app 的标准布局是 <Name>.app/Contents/MacOS/<可执行文件>。
+func inAppBundle(dir string) bool {
+	normalized := filepath.ToSlash(dir)
+	return strings.Contains(normalized, ".app/Contents/MacOS")
+}
+
+// pause 保留给失败分支：终端形态等回车；.app 形态无终端，短暂等待后由调用方退出。
 func pause() {
 	fmt.Println()
+	if appMode {
+		// 从 Finder 双击时没有终端，输出对用户不可见；日志已落盘 launcher.log。
+		// 停留几秒让用户在「活动监视器」里能看到进程，随后正常退出。
+		fmt.Println("（应用形态：错误信息见包内 launcher.log，即将退出）")
+		time.Sleep(3 * time.Second)
+		return
+	}
 	fmt.Print("按回车键退出启动器 ...")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
-// waitForExit 等待回车或 Ctrl+C；任一触发即返回，由 main 统一 stopManaged。
+// waitForExit 等待退出信号；返回后由 main 统一 stopManaged。
+// 终端形态：回车或 Ctrl+C；.app 形态：仅 SIGTERM/SIGINT（由「停止服务」脚本发送），
+// 不能读 stdin——Finder 启动时 stdin 立即 EOF，会导致启动后瞬间杀掉 api/worker。
 func waitForExit() {
 	fmt.Println()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
+
+	if appMode {
+		fmt.Println("（应用形态运行中；用包内「停止 ModelFlow.command」退出）...")
+		<-sig // 阻塞直到收到停止信号，绝不读 stdin
+		fmt.Println()
+		return
+	}
+
 	fmt.Print("按回车键或 Ctrl+C 退出启动器（将一并停止 API 与 Worker）...")
 	done := make(chan struct{}, 1)
 	go func() {
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 		done <- struct{}{}
 	}()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sig)
 	select {
 	case <-done:
 	case <-sig:

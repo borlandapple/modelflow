@@ -76,6 +76,26 @@ func (r *Registry) Write(w io.Writer) {
 	}
 }
 
+// --- cardinality guard ---
+
+// DefaultMaxSeries caps the number of distinct label combinations a single
+// vector may create. Without it, a caller-controlled label value (e.g. an
+// arbitrary URL path segment or model name) can grow the internal map without
+// bound and exhaust memory. Excess combinations are folded into a single
+// ":overflow" series so the process stays alive and the anomaly is visible.
+const DefaultMaxSeries = 10000
+
+// overflowLabels returns the sentinel label values used when a vector hits
+// its series limit. Every label becomes ":overflow" so the folded series is
+// unambiguous in the exposition output.
+func overflowLabels(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = ":overflow"
+	}
+	return out
+}
+
 // --- CounterVec ---
 
 // CounterVec is a monotonically increasing counter with named labels.
@@ -85,22 +105,36 @@ type CounterVec struct {
 	labels []string
 	mu     sync.Mutex
 	values map[string]float64
+	// maxSeries bounds label cardinality; 0 disables the guard (tests only).
+	maxSeries   int
+	overflowKey string
 }
 
 // NewCounterVec creates a counter family.
 func NewCounterVec(name, help string, labels ...string) *CounterVec {
-	return &CounterVec{fName: name, fHelp: help, labels: labels, values: make(map[string]float64)}
+	return &CounterVec{
+		fName: name, fHelp: help, labels: labels,
+		values: make(map[string]float64),
+		maxSeries: DefaultMaxSeries, overflowKey: labelKey(overflowLabels(len(labels))),
+	}
 }
 
 func (c *CounterVec) name() string { return c.fName }
 
 // With returns a child identified by the given label values.
+// When maxSeries is reached, new label combinations fold into the overflow
+// series instead of growing the map without bound.
 func (c *CounterVec) With(values ...string) *CounterChild {
 	key := labelKey(values)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok := c.values[key]; !ok {
-		c.values[key] = 0
+		if c.maxSeries > 0 && len(c.values) >= c.maxSeries {
+			key = c.overflowKey
+		}
+		if _, ok := c.values[key]; !ok {
+			c.values[key] = 0
+		}
 	}
 	return &CounterChild{vec: c, key: key}
 }
@@ -138,22 +172,35 @@ type GaugeVec struct {
 	labels []string
 	mu     sync.Mutex
 	values map[string]float64
+	// maxSeries bounds label cardinality; 0 disables the guard (tests only).
+	maxSeries   int
+	overflowKey string
 }
 
 // NewGaugeVec creates a gauge family.
 func NewGaugeVec(name, help string, labels ...string) *GaugeVec {
-	return &GaugeVec{fName: name, fHelp: help, labels: labels, values: make(map[string]float64)}
+	return &GaugeVec{
+		fName: name, fHelp: help, labels: labels,
+		values: make(map[string]float64),
+		maxSeries: DefaultMaxSeries, overflowKey: labelKey(overflowLabels(len(labels))),
+	}
 }
 
 func (g *GaugeVec) name() string { return g.fName }
 
 // With returns a child identified by the given label values.
+// When maxSeries is reached, new label combinations fold into the overflow series.
 func (g *GaugeVec) With(values ...string) *GaugeChild {
 	key := labelKey(values)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, ok := g.values[key]; !ok {
-		g.values[key] = 0
+		if g.maxSeries > 0 && len(g.values) >= g.maxSeries {
+			key = g.overflowKey
+		}
+		if _, ok := g.values[key]; !ok {
+			g.values[key] = 0
+		}
 	}
 	return &GaugeChild{vec: g, key: key}
 }
@@ -202,6 +249,9 @@ type HistogramVec struct {
 	bounds []float64
 	mu     sync.Mutex
 	values map[string]*histogramChild
+	// maxSeries bounds label cardinality; 0 disables the guard (tests only).
+	maxSeries   int
+	overflowKey string
 }
 
 // NewHistogramVec creates a histogram family.
@@ -211,20 +261,31 @@ func NewHistogramVec(name, help string, buckets []float64, labels ...string) *Hi
 	}
 	bounds := append([]float64(nil), buckets...)
 	sort.Float64s(bounds)
-	return &HistogramVec{fName: name, fHelp: help, labels: labels, bounds: bounds, values: make(map[string]*histogramChild)}
+	return &HistogramVec{
+		fName: name, fHelp: help, labels: labels, bounds: bounds,
+		values: make(map[string]*histogramChild),
+		maxSeries: DefaultMaxSeries, overflowKey: labelKey(overflowLabels(len(labels))),
+	}
 }
 
 func (h *HistogramVec) name() string { return h.fName }
 
 // With returns a child identified by the given label values.
+// When maxSeries is reached, new label combinations fold into the overflow series.
 func (h *HistogramVec) With(values ...string) *HistogramChild {
 	key := labelKey(values)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	child, ok := h.values[key]
 	if !ok {
-		child = &histogramChild{buckets: make([]uint64, len(h.bounds))}
-		h.values[key] = child
+		if h.maxSeries > 0 && len(h.values) >= h.maxSeries {
+			key = h.overflowKey
+			child, ok = h.values[key]
+		}
+		if !ok {
+			child = &histogramChild{buckets: make([]uint64, len(h.bounds))}
+			h.values[key] = child
+		}
 	}
 	return &HistogramChild{vec: h, key: key, child: child}
 }

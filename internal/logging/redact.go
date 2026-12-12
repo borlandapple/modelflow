@@ -73,30 +73,41 @@ func (h *RedactHandler) WithGroup(name string) slog.Handler {
 }
 
 func redactAttr(attr slog.Attr) slog.Attr {
+	// 敏感键一律整体替换（不论字符串、结构化还是 error 值）。
 	if attr.Key != "" && isSensitiveKey(attr.Key) {
-		if attr.Value.Kind() == slog.KindString && attr.Value.String() != "" {
-			return slog.String(attr.Key, RedactedValue)
-		}
-		// For structured/group values, replace entirely rather than recurse.
 		return slog.String(attr.Key, RedactedValue)
 	}
-	// Recurse into group values so nested sensitive keys are also masked.
-	if attr.Value.Kind() == slog.KindGroup {
-		group := attr.Value.Group()
+	return redactValue(attr.Key, attr.Value)
+}
+
+// redactValue 对属性值做内容级脱敏，覆盖三类载体：
+//   - KindString：普通自由文本；
+//   - KindAny：slog.Error(..., "error", err) 里的 error 值（Go 以 KindAny 承载）；
+//   - KindLogValuer：惰性解析值，Resolve 后再判定。
+//
+// 这是 M-4 的核心：此前仅 KindString 走内容级正则，error 类型的 KindAny 会
+// 绕过脱敏，把上游错误体里的 Bearer/sk-/api_key= 明文写进日志。
+func redactValue(key string, v slog.Value) slog.Attr {
+	if v.Kind() == slog.KindLogValuer {
+		v = v.Resolve()
+	}
+	// 递归进入 group，确保嵌套的敏感键也被遮盖。
+	if v.Kind() == slog.KindGroup {
+		group := v.Group()
 		clean := make([]slog.Attr, 0, len(group))
 		for _, child := range group {
 			clean = append(clean, redactAttr(child))
 		}
-		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(clean...)}
+		return slog.Attr{Key: key, Value: slog.GroupValue(clean...)}
 	}
-	// 非敏感键的自由文本也做内容级凭据脱敏（error/message/detail 等）。
-	if attr.Value.Kind() == slog.KindString {
-		cleaned := redactFreeText(attr.Value.String())
-		if cleaned != attr.Value.String() {
-			return slog.String(attr.Key, cleaned)
+	switch v.Kind() {
+	case slog.KindString, slog.KindAny:
+		s := v.String()
+		if cleaned := redactFreeText(s); cleaned != s {
+			return slog.String(key, cleaned)
 		}
 	}
-	return attr
+	return slog.Attr{Key: key, Value: v}
 }
 
 func isSensitiveKey(key string) bool {

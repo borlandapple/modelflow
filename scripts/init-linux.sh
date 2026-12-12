@@ -31,12 +31,15 @@ BACKUP_DIR="${MF_BACKUP_DIR:-/opt/modelflow/backups}"
 WAL_DIR="${MF_WAL_DIR:-/opt/modelflow/wal-archive}"
 SSH_PORT="${MF_SSH_PORT:-22}"
 
+# F-9：改为接收命令数组直接执行，不再 eval 拼接字符串。
+# 外部可控的 MF_* 变量（用户名/路径）只作为独立参数传给命令，含引号或
+# 分号也不会被 shell 解析为命令，消除 root 脚本的命令注入面。
 run() {
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "[dry-run] $*"
   else
     echo "[run] $*"
-    eval "$@"
+    "$@"
   fi
 }
 should() { [[ "$STEP" == "all" || "$STEP" == "$1" ]]; }
@@ -52,8 +55,8 @@ step_packages() {
   local pm; pm="$(detect_pkg_manager)"
   echo "[packages] manager=$pm"
   case "$pm" in
-    apt) run "apt-get update -y"; run "apt-get install -y ca-certificates curl wget git jq bash logrotate" ;;
-    dnf|yum) run "$pm install -y ca-certificates curl wget git jq bash logrotate" ;;
+    apt) run apt-get update -y; run apt-get install -y ca-certificates curl wget git jq bash logrotate ;;
+    dnf|yum) run "$pm" install -y ca-certificates curl wget git jq bash logrotate ;;
     *) echo "[packages] 未知发行版，请手动安装基础工具" >&2 ;;
   esac
 }
@@ -63,15 +66,15 @@ step_user() {
   if id "$APP_USER" >/dev/null 2>&1; then
     echo "[user] 已存在，跳过创建"
   else
-    run "useradd --system --home-dir '$APP_HOME' --shell /usr/sbin/nologin '$APP_USER'"
+    run useradd --system --home-dir "$APP_HOME" --shell /usr/sbin/nologin "$APP_USER"
   fi
 }
 
 step_dirs() {
   echo "[dirs] app=$APP_HOME backups=$BACKUP_DIR wal=$WAL_DIR"
-  run "mkdir -p '$APP_HOME' '$BACKUP_DIR' '$WAL_DIR' '$APP_HOME/logs'"
-  run "chown -R '$APP_USER':'$APP_USER' '$APP_HOME' '$BACKUP_DIR' '$WAL_DIR'"
-  run "chmod 750 '$BACKUP_DIR' '$WAL_DIR'"
+  run mkdir -p "$APP_HOME" "$BACKUP_DIR" "$WAL_DIR" "$APP_HOME/logs"
+  run chown -R "$APP_USER:$APP_USER" "$APP_HOME" "$BACKUP_DIR" "$WAL_DIR"
+  run chmod 750 "$BACKUP_DIR" "$WAL_DIR"
 }
 
 step_firewall() {
@@ -89,8 +92,8 @@ step_firewall() {
 step_docker() {
   echo "[docker] 检测运行时"
   if command -v docker >/dev/null 2>&1; then
-    run "docker --version"
-    run "docker compose version"
+    run docker --version
+    run docker compose version
   else
     echo "[docker] 未安装。请参考 docs/12-deployment/02 的 Docker 安装章节手动安装（本脚本不自动装 docker 以免触发外网依赖）。"
   fi

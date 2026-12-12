@@ -142,6 +142,21 @@ func TestWebhookNotifierEmptyURL(t *testing.T) {
 	}
 }
 
+func TestWebhookNotifierRejectsUnsafeURL(t *testing.T) {
+	n := NewWebhookNotifier(nil, time.Second)
+	for _, u := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.100.100.200/latest/meta-data",
+		"http://[fd00:ec2::254]/",
+		"file:///etc/passwd",
+		"https://user:pass@example.com/hook",
+	} {
+		if err := n.Send(context.Background(), u, &atypes.WebhookPayload{}); err == nil {
+			t.Errorf("unsafe webhook URL %q was not rejected", u)
+		}
+	}
+}
+
 func TestRuleKindValid(t *testing.T) {
 	if !atypes.KindBudgetThreshold.Valid() || atypes.RuleKind("bogus").Valid() {
 		t.Error("kind validation wrong")

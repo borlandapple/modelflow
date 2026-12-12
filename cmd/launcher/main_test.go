@@ -21,6 +21,66 @@ func writeTestEnv(t *testing.T, dir string, extra string) {
 	}
 }
 
+func TestBinNameFor(t *testing.T) {
+	tests := []struct {
+		goos string
+		want string
+	}{
+		{"windows", "modelflow-api.exe"},
+		{"darwin", "modelflow-api"},
+		{"linux", "modelflow-api"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.goos, func(t *testing.T) {
+			if got := binNameFor("modelflow-api", tt.goos); got != tt.want {
+				t.Fatalf("binNameFor(modelflow-api, %s) = %q, want %q", tt.goos, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInAppBundle(t *testing.T) {
+	tests := []struct {
+		dir  string
+		want bool
+	}{
+		{"/Applications/ModelFlow.app/Contents/MacOS", true},
+		{`C:\ModelFlow\win-launcher`, false},
+		{"/opt/modelflow", false},
+	}
+	for _, tt := range tests {
+		if got := inAppBundle(tt.dir); got != tt.want {
+			t.Fatalf("inAppBundle(%q) = %v, want %v", tt.dir, got, tt.want)
+		}
+	}
+}
+
+func TestStateDirOverride(t *testing.T) {
+	t.Setenv("MOMELFLOW_STATE_DIR", "/custom/state")
+	if got := stateDir("/some/bin"); got != "/custom/state" {
+		t.Fatalf("stateDir = %q, want /custom/state", got)
+	}
+	t.Setenv("MOMELFLOW_STATE_DIR", "  ")
+	if got := stateDir("/some/bin"); got != "/some/bin" {
+		t.Fatalf("stateDir with blank override = %q, want /some/bin", got)
+	}
+}
+
+func TestHasArg(t *testing.T) {
+	args := []string{"-app", "-no-open"}
+	for _, want := range []string{"-app", "-no-open"} {
+		if !hasArg(args, want) {
+			t.Fatalf("hasArg(%q) = false, want true", want)
+		}
+	}
+	if hasArg(args, "-missing") {
+		t.Fatal("hasArg(-missing) = true, want false")
+	}
+	if hasArg(nil, "-app") {
+		t.Fatal("hasArg(nil, -app) = true, want false")
+	}
+}
+
 func TestLoadOrInitConfigRestoresMasterKeyAfterReextract(t *testing.T) {
 	root := t.TempDir()
 	// 隔离用户配置目录，避免影响本机真实备份

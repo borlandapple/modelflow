@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelflow/modelflow/internal/platform"
 	iface "github.com/modelflow/modelflow/internal/provider/interface"
 	"github.com/modelflow/modelflow/internal/provider/retry"
 	"github.com/modelflow/modelflow/internal/provider/service"
@@ -86,7 +87,7 @@ func NewWithOptions(name, baseURL string, timeout time.Duration, mutator func(ma
 	return &Adapter{
 		name:         name,
 		baseURL:      baseURL,
-		httpClient:   &http.Client{Timeout: timeout},
+		httpClient:   platform.NewHTTPClient(timeout),
 		mutator:      mutator,
 		healthProbe:  probe,
 		staticModels: staticModels,
@@ -365,7 +366,9 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 		payload = strings.TrimSpace(payload)
 
 		if payload == "[DONE]" {
-			chunkCh <- &types.StreamChunk{Final: true}
+			if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{Final: true}) {
+				return ctx.Err()
+			}
 			return nil
 		}
 
@@ -385,7 +388,9 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 
 		choice := chunk.Choices[0]
 		if choice.Delta != nil && choice.Delta.Content != "" {
-			chunkCh <- &types.StreamChunk{Delta: choice.Delta.Content}
+			if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{Delta: choice.Delta.Content}) {
+				return ctx.Err()
+			}
 		}
 
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
@@ -398,7 +403,9 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 				finalChunk.OutputTokens = chunk.Usage.CompletionTokens
 				finalChunk.CachedTokens = chunk.Usage.cached()
 			}
-			chunkCh <- finalChunk
+			if !types.SendStreamChunk(ctx, chunkCh, finalChunk) {
+				return ctx.Err()
+			}
 			return nil
 		}
 	}
@@ -408,7 +415,9 @@ func (a *Adapter) ExecuteStream(ctx context.Context, req types.ProviderRequest, 
 	}
 
 	// If we get here without an explicit finish, emit a final chunk
-	chunkCh <- &types.StreamChunk{FinishReason: "stop", Final: true}
+	if !types.SendStreamChunk(ctx, chunkCh, &types.StreamChunk{FinishReason: "stop", Final: true}) {
+		return ctx.Err()
+	}
 	return nil
 }
 

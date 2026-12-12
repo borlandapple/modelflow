@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [develop, main]
 
+# F-11：最小权限，避免 fork PR 触发的测试代码继承仓库 token 默认写权限。
+permissions:
+  contents: read
+
 jobs:
   backend:
     name: Go Backend

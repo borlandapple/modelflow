@@ -67,7 +67,8 @@ func (h *AnthropicHandler) Messages(w http.ResponseWriter, r *http.Request) {
 
 	var req anthropic.Request
 	if err := gwmw.DecodeJSON(r, &req); err != nil {
-		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		// Status-aware: oversized chunked bodies surface as 413, not 400 (M-5).
+		writeAnthropicAppError(w, err)
 		return
 	}
 	chatReq, err := anthropic.ToChatRequest(req)

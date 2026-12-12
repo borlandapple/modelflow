@@ -182,13 +182,42 @@ func isIdentifierLike(s string) bool {
 		return true
 	}
 	// Purely numeric segment (e.g. /users/123).
+	allNumeric := true
 	for _, c := range s {
 		if c >= '0' && c <= '9' {
 			continue
 		}
+		allNumeric = false
+		break
+	}
+	if allNumeric {
+		return len(s) > 0
+	}
+	// Long opaque token (random id / hash / base64url). Arbitrary path segments
+	// must never become label cardinalities: an unauthenticated caller can send
+	// /anything/<random> forever. The URL-safe charset + length threshold keeps
+	// business segments such as "qwen3.5:9b" (contains '.'/':') intact.
+	if len(s) >= 20 && isOpaqueToken(s) {
+		return true
+	}
+	return false
+}
+
+// isOpaqueToken reports whether s is a long identifier-like string made of
+// URL-safe characters (letters, digits, '-', '_') with optional base64 '=' padding
+// at the end. Such segments are collapsed to ":id".
+func isOpaqueToken(s string) bool {
+	core := strings.TrimRight(s, "=")
+	if len(core) < 20 {
 		return false
 	}
-	return len(s) > 0
+	for _, c := range core {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func looksLikeUUID(s string) bool {

@@ -5,6 +5,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -383,6 +384,16 @@ func NewAuth(verifier gwid.AuthVerifier, enforced bool, auditors ...gwid.DenialA
 				return
 			}
 
+			// L-4：API Key 仅限数据面 /v1/**。用它访问控制面 /api/v1/** 时，
+			// 权限继承 owner 全部角色（含 admin），一旦泄露等同管理员凭据泄露。
+			// 管理后台始终用 JWT；此处对 api_key 主体一律拒绝（公开路径已在前面放行）。
+			if authz.PrincipalType == "api_key" {
+				recordDenial(r, "api_key cannot access control plane", true)
+				response.Fail(w, apperrors.New(apperrors.ErrForbidden,
+					"API keys are scoped to the data plane (/v1) only", nil))
+				return
+			}
+
 			// 控制面：按 authz 表强制权限
 			if matched, perm := requiredPermFor(r.Method, path); matched {
 				if perm != "" && !atypes.HasPerm(authz.Permissions, perm) {
@@ -463,6 +474,57 @@ func RequirePerm(r *http.Request, perm string) error {
 	return nil
 }
 
+// --- Request body size limit (M-5) ---
+
+// WithBodyLimit caps incoming request bodies at maxBytes. It is applied at the
+// outermost edge of the gateway chain so it covers both the data plane (/v1/**)
+// and the control plane (/api/v1/**). Oversized bodies are rejected with 413
+// before any handler reads them into memory, preventing memory-exhaustion DoS.
+//
+// A non-positive maxBytes disables the limit (useful for tests / opt-out).
+func WithBodyLimit(maxBytes int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if maxBytes <= 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Fast path: reject known oversized bodies before reading anything.
+			if r.ContentLength > maxBytes {
+				writeBodyTooLarge(w, r)
+				return
+			}
+			// Hard cap for chunked bodies where ContentLength is unknown (-1).
+			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// writeBodyTooLarge writes a 413 in the format appropriate to the endpoint so
+// OpenAI / Anthropic SDK clients can parse the error consistently.
+func writeBodyTooLarge(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusRequestEntityTooLarge)
+	if strings.HasPrefix(r.URL.Path, "/v1/messages") {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type": "error",
+			"error": map[string]any{
+				"type":    "invalid_request_error",
+				"message": "request body too large",
+			},
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": "request body too large",
+			"type":    "invalid_request_error",
+			"param":   nil,
+			"code":    "request_too_large",
+		},
+	})
+}
+
 // --- JSON helpers ---
 
 // DecodeJSON decodes the request body as JSON into the given target.
@@ -471,6 +533,11 @@ func DecodeJSON(r *http.Request, target any) error {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		slog.Warn("json decode failed", "error", err.Error(), "request_id", RequestIDFromContext(r.Context()))
+		// A body that exceeded the outer MaxBytesReader cap maps to 413, not 400.
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return apperrors.New(apperrors.ErrRequestBodyTooLarge, "request body too large", err)
+		}
 		return apperrors.New(apperrors.ErrInvalidParam, fmt.Sprintf("invalid JSON: %v", err), err)
 	}
 	return nil

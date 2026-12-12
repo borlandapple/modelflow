@@ -1,7 +1,7 @@
 # ModelFlow AI 完整帮助文档
 
 > 版本：v1.0.0+  
-> 最后更新：2026-11-27  
+> 最后更新：2026-12-11  
 > 适用对象：平台管理员、开发者、运维人员
 
 ---
@@ -31,6 +31,19 @@
 💡 **提示**：首次启动需联网下载 PostgreSQL 镜像（约 100MB）。若公司网络受限，见 [1.1 离线镜像导入](#11-离线镜像导入)。
 
 ✅ **一键包随启动器同时拉起 api + worker**：结算补偿、质量画像重算、告警 Webhook 通知、代码沙箱作业均由后台 Worker 处理，无需额外配置。退出启动器（回车或 Ctrl+C）会一并停止两个子进程；需要多实例或 TLS 等生产部署请用方式 B。
+
+#### 方式 A2：macOS 双击启动包（`.app`，推荐 Mac 非技术用户）
+
+在 macOS 上用 `bash scripts/package-mac.sh` 构建的 `ModelFlow-<版本>.dmg` 是 **universal 二进制**（Apple Silicon + Intel 通用）：
+
+1. 打开 DMG，把 `ModelFlow.app` 拖进 Applications（DMG 内已附 Applications 快捷方式）
+2. 首次运行：在 Applications 里**右键 ModelFlow → 打开**（应用未做 Apple 签名，需手动放行一次），之后双击即可
+3. 安装并启动 [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/)
+4. 双击 `ModelFlow.app`，等待浏览器自动打开 `http://localhost:8080/`
+
+💡 **macOS 差异**：`.env` 与 `launcher.log` 不写进 app bundle，而是放在 `~/Library/Application Support/ModelFlow/`——升级时用新版 app 覆盖旧版，密钥与日志自动沿用，不会因替换应用导致 Provider 密钥失效。停止服务双击 DMG 内的「停止 ModelFlow.command」，或在活动监视器结束 `modelflow-start` 进程（它会一并停掉 api/worker）。
+
+⚠️ Windows 一键包、macOS `.app`、方式 B Compose 三者**二选一**：都创建同名容器 `modelflow-postgres` 但数据卷不同，混用会冲突或"数据像是没了"。
 
 #### 方式 B：Docker Compose（生产推荐）
 
@@ -76,29 +89,39 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 ### 1.3 界面总览
 
-登录后看到左侧菜单栏：
+登录后左侧菜单按 7 个功能分组，共 27 个页面（含 2 个隐藏页）：
 
-| 菜单 | 功能 |
-|------|------|
-| Dashboard | 运营概览（调用量/成本趋势、Provider 健康、最近决策） |
-| Provider 管理 | 接入外部模型服务商（OpenAI/DeepSeek/Ollama，以及火山、阿里云百炼、GLM、Kimi、MiniMax、百度千帆、腾讯混元的按量与订阅套餐；配置见 `docs/04-provider/` 各厂商接入规范） |
-| 模型管理 | 注册/同步模型，设置能力标签与价格 |
-| 路由策略 | 调整 AUTO 路由的四维权重（质量/成本/延迟/可靠性） |
-| 路由决策 | 查看每次 AUTO 路由的候选评分与选择理由 |
-| Prompt 规则 | 配置优化引擎的全局规则（可编辑） |
-| 优化演练 | 手动测试 Prompt 优化效果（对比原文/优化后） |
-| 优化记录 | 历史优化运行列表 |
-| Prompt 工具箱 | 校验 / 上下文压缩 / 模板渲染三种演练工具 |
-| Prompt 模板 | 管理优化模板（新建/编辑自定义模板、查看版本历史；内置模板只读） |
-| 质量记录 | 模型输出的质量评估明细 |
-| 模型质量 | 按模型维度查看通过率/均分 |
-| Usage 统计 | Token 用量账本 |
-| 成本中心 | 费用趋势与按模型分摊 |
-| 预算管理 | 月度限额与支出监控 |
-| 用户管理 | 创建/编辑/禁用用户，分配角色 |
-| 角色管理 | 自定义角色与权限勾选 |
-| API Key | 数据面调用凭证管理 |
-| 系统设置 | 特性开关查看（只读） |
+| 分组 | 页面 | 功能 |
+|------|------|------|
+| **总览** | Dashboard | 运营概览（调用量/成本/Token 趋势、Provider 健康、最近决策） |
+| **模型与供应商** | Provider 管理 | 接入外部模型服务商（OpenAI/DeepSeek/Ollama，以及火山、阿里云百炼、GLM、Kimi、MiniMax、百度千帆、腾讯混元、硅基流动/Gemini/xAI/OpenRouter/小米 MiMo 的按量与订阅套餐；配置见 `docs/04-provider/` 各厂商接入规范） |
+| | 模型管理 | 注册/同步模型，设置能力标签与价格，启停/归档恢复/批量删除 |
+| | 模型能力 | 只读解析模型的 14 项结构化能力与 Token 上限 |
+| **智能路由** | 路由策略 | 调整 AUTO 路由的四维权重（质量/成本/延迟/可靠性），保存后需「发布」生效 |
+| | 路由隐私 | 配置租户是否允许云端候选，敏感请求硬过滤 |
+| | 路由决策 | 按模型/请求 ID/时间筛选每次 AUTO 路由的候选评分与选择理由 |
+| | _决策详情_（隐藏页） | 候选排除原因与分项得分，页头可返回列表 |
+| **Prompt 工程** | Prompt 优化 | 配置优化引擎的全局规则、保护词、历史压缩与智能改写 |
+| | 优化演练 | 手动测试 Prompt 优化效果（对比原文/优化后）与净收益 |
+| | 优化记录 | 历史优化运行列表与回滚原因 |
+| | Prompt 工具箱 | 校验 / 上下文压缩 / 模板渲染三种演练工具 |
+| | Prompt 模板 | 管理优化模板（新建/编辑自定义模板、查看版本历史；内置模板只读） |
+| **质量与验证** | 质量引擎 | 单条质量评估明细、失败类别与升级决策 |
+| | 模型质量 | 按模型维度查看通过率/均分，可钻取历史 |
+| | 质量画像 | 按任务/复杂度聚合，异步重算与权重编辑 |
+| | 沙箱作业 | 只读查看代码沙箱作业状态与重试次数 |
+| **成本与预算** | Usage 统计 | Token 用量账本（逐条计费与精度标记） |
+| | 成本中心 | 费用趋势与按模型/Provider 分摊 |
+| | 预算管理 | 月度限额、可用余额与在途预留，超限返回 402 |
+| | 告警中心 | 预算/成本/健康/缓存/误判率规则、事件与 Webhook（需 `alert:write` 才能改） |
+| **系统管理** | 用户管理 | 创建/编辑/禁用用户，分配角色 |
+| | 角色管理 | 自定义角色与权限勾选 |
+| | API Key | 数据面调用凭证管理（创建/启停/吊销/永久删除） |
+| | 审计日志 | 事件筛选、完整性校验与 CSV 导出 |
+| | 系统设置 | 版本/特性开关/健康检查（只读） |
+| | _个人档案_（隐藏页） | 顶栏头像进入，查看权限并修改本人密码 |
+
+💡 **提示**：进入页面只需对应 `*:read` 权限，新增/编辑/删除/发布等写操作还需 `*:write`；无权限时按钮自动隐藏。完整页面清单见站点「帮助文档 → 站点功能地图」。
 
 ---
 
@@ -281,7 +304,7 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 💡 **提示**：保存后立即生效，无需重启。权重调整会影响后续所有 `model=auto` 的请求。
 
-### 3.5 Prompt 规则（可编辑）
+### 3.5 Prompt 优化（原「规则」）
 
 **功能**：配置 Prompt 优化引擎的全局规则，按租户隔离。
 
@@ -313,14 +336,19 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 💡 **提示**：模板类型合法值为 `system_refine`（System 精炼）、`history_compress`（历史压缩）、`custom`（自定义）；编辑内置模板会被引擎拒绝。写操作需要 `prompt:write` 权限。
 
-### 3.6 质量记录
+### 3.6 质量引擎 / 模型质量 / 质量画像 / 沙箱作业
 
-**功能**：查看模型输出的质量评估明细。
-
-**操作**：
+**质量引擎**：查看模型输出的质量评估明细。
 - **筛选**：按模型/请求/通过与否过滤
-- **详情**：点击行展开抽屉，查看逐项检查结果（结构/语义/代码编译）
-- **模型质量**：切换到「模型质量」Tab，查看各模型的通过率/均分/失败分类
+- **详情**：点击行展开抽屉，查看逐项检查结果（结构/语义/代码编译）与失败类别
+
+**模型质量**：按模型维度聚合通过率/均分/失败分类，可钻取历史明细。
+
+**质量画像**：按「任务类型 × 复杂度」维度聚合评分，样本 ≥5 时回灌路由。
+- **异步重算**：点击刷新触发后台 Worker 重算，需稍后刷新查看
+- **权重编辑**：调整各维度权重（需 `quality:write`）
+
+**沙箱作业**：只读查看代码沙箱作业状态与重试次数（`succeeded`/`completed` 为成功，`failed`/`dead` 为失败）。沙箱执行与画像重算同为 Worker 异步任务；仅运行 api 进程时作业会一直等待。
 
 💡 **提示**：质量评估在每次 `/v1/chat/completions` 或 `/v1/messages` 成功后自动执行，无需手动触发；可通过 `MOMELFLOW_FEATURE_QUALITY_ENGINE=false` 全局关闭。
 
@@ -341,7 +369,29 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 💡 **提示**：预算拦截基于**预估成本**（输入 Token × 输入单价 + 预期输出 Token × 输出单价），非实际消耗。若预估偏大，可在请求中显式传 `max_tokens` 让估算更准。实际计费会识别上游返回的缓存命中 Token（`prompt_tokens_details.cached_tokens` 等），按模型价格版本中的缓存命中价核算；Usage 明细中的 `cached_tokens` 是 `input_tokens` 的子集，不会重复计入总 Token。
 
-### 3.8 用户管理
+### 3.8 告警中心
+
+**功能**：基于预算/成本/Provider 健康/缓存命中率/路由误判率配置阈值规则，触发后由 Worker 异步推送 Webhook。
+
+**操作**：
+- **规则**：新增/编辑规则，选择指标类型、阈值、比较方式与通知渠道（需 `alert:write`；删除规则需更高权限）
+- **事件**：查看已触发的告警事件与通知投递结果
+- **手动评估**：`POST /api/v1/alerts/evaluate` 立即跑一轮规则（有通知副作用，需写权限）
+
+💡 **提示**：系统级规则（`tenant_id` 为空、对所有租户生效）仅由 seed/迁移管理，不提供 API 创建入口；普通用户只能管理自己租户的规则，跨租户操作会被拒绝（403）。Webhook 经 Worker 异步投递，查看 `launcher.log` 或 Worker 日志排查投递失败。
+
+### 3.9 审计日志
+
+**功能**：查询平台操作审计事件，做完整性校验并导出 CSV。
+
+**操作**：
+- **筛选**：按事件类型/操作者/时间范围过滤
+- **完整性校验**：校验审计链是否被篡改
+- **导出**：`POST /api/v1/audit/export` 导出为 CSV
+
+💡 **提示**：API Key 永久删除（`DELETE /api/v1/api-keys/{id}/permanent`）后历史请求与审计事件仍保留，仅移除凭证本体；对应事件类型为 `APIKEY_DELETED`。
+
+### 3.10 用户管理
 
 **功能**：创建/编辑/禁用用户，分配角色。
 
@@ -353,7 +403,7 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 ⚠️ **锁死保护**：租户内最后一个可用 admin 不可被降级/禁用/删除。
 
-### 3.9 角色管理
+### 3.11 角色管理
 
 **功能**：创建自定义角色，勾选权限。
 
@@ -365,7 +415,7 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 💡 **提示**：内置角色（admin/operator/viewer）不可删除，权限不可修改（仅可改描述）。
 
-### 3.10 API Key 管理
+### 3.12 API Key 管理
 
 **功能**：创建/启用/禁用/吊销数据面调用凭证。
 
@@ -379,7 +429,7 @@ npm --prefix web run dev   # 前端开发服务器 :5173
 
 🔍 **权限继承**：Key 的权限 = Owner 用户的角色权限。Owner 换角色，Key 权限即时跟着变。
 
-### 3.11 个人档案
+### 3.13 个人档案
 
 **功能**：查看当前身份，修改密码。
 
@@ -514,6 +564,14 @@ curl http://<host>/v1/messages -H "x-api-key: mf_dev_key_..." -H "content-type: 
 **出站重试**：Provider 返回 429 / 超时 / 5xx（连接错误）时，在拿到 200 响应前按「指数退避 + full jitter」重试，最多 `MOMELFLOW_PROVIDER_RETRY_MAX_ATTEMPTS` 次（默认 2），尊重上游 `Retry-After` 且不超出请求剩余超时。401/403/404/402 与预算错误**不重试**，直接交给 AUTO 故障转移或返回错误。流式只在 HTTP 握手阶段重试，已开始输出的内容不会重复发送。
 
 **全局并发闸门**：设置 `MOMELFLOW_SERVER_MAX_CONCURRENT_REQUESTS=N`（默认 0 即关闭）后，数据面同时最多放行 N 个请求，超出的排队等待 `MOMELFLOW_SERVER_CONCURRENCY_QUEUE_TIMEOUT`（默认 2s），超时返回 503 + `Retry-After: 1`，错误体按 OpenAI / Anthropic 协议输出便于 SDK 解析。`/health`、`/ready`、`/metrics` 与公开配置端点不受闸门影响。
+
+**请求体大小上限**：网关对所有 `/v1/**` 与 `/api/v1/**` 请求施加 `MOMELFLOW_SERVER_MAX_REQUEST_BODY`（默认 10485760 字节即 10MB）上限。`Content-Length` 超限直接返回 413，未知长度的流式 body 由读取层硬上限兜底；错误体按 OpenAI / Anthropic 协议输出。合法的大 prompt / 模板若超过该值，请调高此配置。
+
+**CORS 与生产环境**：`MOMELFLOW_SECURITY_CORS_ALLOW_ORIGINS` 接受逗号分隔的精确 origin 列表，仅命中时回显并附带 `Vary: Origin`，不会对未知来源放行，也从不设置 `Access-Control-Allow-Credentials`（refresh token 始终在 SameSite=Strict Cookie 中）。生产环境（`GO_ENV=production`）禁止使用 `*`，须显式列出来源；留空表示不发送 CORS 头（同源部署推荐）。
+
+**登录爆破防护**：除全局 IP 限流外，登录还按账号（email）累计失败次数——连续失败 5 次后临时锁定，返回 `429 LOGIN_THROTTLED` 并附 `Retry-After`，锁定时长从 30 秒起指数翻倍（最长 30 分钟）；该账号下次登录成功后计数清零。错误文案统一为「invalid email or password」，不会暴露账号是否存在。
+
+**API Key 仅用于数据面**：`mf_` 前缀 API Key 只能调用 `/v1/**`（OpenAI/Anthropic 兼容接口），访问管理接口 `/api/v1/**` 会被拒绝（403）——即使该 Key 继承了创建者的全部角色权限。管理后台请使用登录后的 JWT Cookie，勿用 API Key 调管理接口。
 
 **路由在线学习（默认关闭）**：设置 `MOMELFLOW_ROUTER_LEARNING_ENABLED=true` 并应用迁移 `0047` 后，AUTO 路由从确定性评分升级为 UCB 探索-利用——静态质量分仍是冷启动先验，样本量达标后才按「质量 + 成本 + 延迟」联合奖励调权；`MOMELFLOW_ROUTER_LEARNING_EXPLORE_RATIO`（默认 0.10）控制试探流量，探索加分上限为 `min(ratio*100, 25)` 分，避免探索让成本失控。`MOMELFLOW_ROUTER_LEARNING_LOCKED_MODELS` 可锁定关键模型直通（不参与扰动），硬升云任务也会跳过探索。每次决策的 `bandit_mode`（explore / exploit / locked）与 `bandit_score` 写入 `router_decisions`，可解释、可回滚；关闭开关即回到完全确定的排序。配置细节见 [`docs/01-architecture/05-系统配置与环境变量规范.md`](./01-architecture/05-系统配置与环境变量规范.md)。
 
@@ -676,9 +734,23 @@ curl -X POST http://<host>/api/v1/providers \
 | `MOMELFLOW_DATABASE_USER` | `modelflow` | 用户名 |
 | `MOMELFLOW_DATABASE_PASSWORD` | _(无)_ | 密码（必填） |
 | `MOMELFLOW_CRYPTO_MASTER_KEY` | _(自动生成)_ | AES-256 密钥（44 字符 base64） |
-| `MOMELFLOW_AUTH_JWT_SECRET` | _(自动生成)_ | JWT 签名密钥（≥32 字符） |
+| `MOMELFLOW_AUTH_JWT_SECRET` | _(自动生成)_ | JWT 签名密钥（≥32 字符）；非 DevMode 时必填，留空会拒绝启动（仅本地 DevMode 允许开发兜底密钥） |
 | `MOMELFLOW_SERVER_ADDR` | `:8080` | API 监听地址 |
 | `MOMELFLOW_SECURITY_ADMIN_AUTH_ENFORCED` | `true` | 管理 API 强制鉴权（开发可设 false） |
+| `MOMELFLOW_SERVER_RATE_LIMIT_GLOBAL` | — | 全局请求速率上限（超限 429） |
+| `MOMELFLOW_SERVER_RATE_LIMIT_PER_KEY` | — | 单 API Key 速率上限 |
+| `MOMELFLOW_SERVER_MAX_CONCURRENT_REQUESTS` | — | 全局并发闸门上限（超限 503 + Retry-After） |
+| `MOMELFLOW_SERVER_MAX_REQUEST_BODY` | `10485760`（10MB） | 单请求体字节上限（超限 413，覆盖 `/v1/**` 与 `/api/v1/**`） |
+| `MOMELFLOW_SECURITY_CORS_ALLOW_ORIGINS` | `*` | CORS 允许的 origin（逗号分隔精确匹配；生产环境禁止 `*`） |
+| `MOMELFLOW_DATABASE_AUTO_MIGRATE` | `false` | 启动时自动迁移（生产保持 false，独立执行 migrate） |
+| `MOMELFLOW_AUTH_ACCESS_TTL` | `24h` | JWT 有效期 |
+| `MOMELFLOW_OTEL_ENABLED` | `false` | 链路追踪开关（HTTP → chat → provider → quality） |
+| `MOMELFLOW_OTEL_ENDPOINT` | `http://localhost:4318/v1/traces` | OTLP/HTTP JSON 上报地址 |
+| `MOMELFLOW_METRICS_ENABLED` | `true` | Prometheus 指标开关 |
+| `MOMELFLOW_METRICS_TOKEN` | _(空)_ | `/metrics` Bearer 鉴权令牌；生产启用 metrics 时必填，否则拒绝启动（不暴露指标可设 `MOMELFLOW_METRICS_ENABLED=false`） |
+| `MOMELFLOW_WORKER_METRICS_ADDR` | `:9091` | Worker 指标/健康端点地址（留空禁用） |
+| `MOMELFLOW_FEATURE_INTELLIGENT_OPTIMIZER` | `true` | 智能改写全局开关（false 时强制跳过 LLM 改写） |
+| `MOMELFLOW_FEATURE_QUALITY_ENGINE` | `true` | 质量引擎全局开关 |
 
 ### 6.2 数据库迁移
 

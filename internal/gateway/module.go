@@ -205,9 +205,13 @@ func (s *Server) buildHandlerChain() http.Handler {
 	h = tracing.WithTracing(s.tracer)(h)
 	h = gwmw.WithTraceID(h)
 	h = gwmw.WithRequestID(h)
-	// Metrics is the outermost layer so it observes every response status,
-	// including 401/403/429 rejections and panics recovered above.
+	// Metrics observes every response status, including 401/403/429 rejections
+	// and panics recovered above.
 	h = metrics.WithHTTPMetrics(h)
+	// Body-size cap is the outermost layer (M-5): it rejects oversized bodies
+	// with 413 before any handler or audit middleware buffers them, covering
+	// both the data plane (/v1/**) and control plane (/api/v1/**).
+	h = gwmw.WithBodyLimit(int64(s.cfg.Server.MaxRequestBody))(h)
 	return h
 }
 

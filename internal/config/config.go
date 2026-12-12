@@ -143,7 +143,9 @@ type LoggingConfig struct {
 
 type SecurityConfig struct {
 	CORSAllowOrigins string `mapstructure:"cors_allow_origins"`
-	PasswordPepper   string `mapstructure:"password_pepper"`
+	// L-1：PasswordPepper 曾定义但从未参与 Argon2id 哈希，属"声明未落实"的
+	// 误导性配置项，已移除。如未来要实现 pepper，须做存量哈希双格式兼容，
+	// 不可直接叠加到 IDKey 输入（否则所有存量口令失效）。
 	// AdminAuthEnforced 控制 /api/v1/* 是否强制 JWT（P09）。
 	// 关闭时中间件仅解析不拒绝，兼容未带令牌的开发冒烟。
 	AdminAuthEnforced bool `mapstructure:"admin_auth_enforced"`
@@ -391,7 +393,6 @@ func bindEnv(cfg *Config) {
 
 	// Security
 	envString("MOMELFLOW_SECURITY_CORS_ALLOW_ORIGINS", &cfg.Security.CORSAllowOrigins)
-	envString("MOMELFLOW_SECURITY_PASSWORD_PEPPER", &cfg.Security.PasswordPepper)
 	envBool("MOMELFLOW_SECURITY_ADMIN_AUTH_ENFORCED", &cfg.Security.AdminAuthEnforced)
 	envBool("MOMELFLOW_SECURITY_DEV_MODE", &cfg.Security.DevMode)
 
@@ -525,6 +526,15 @@ func validate(cfg *Config) error {
 		}
 		if cfg.Security.DevMode {
 			return fmt.Errorf("security.dev_mode must be false in production")
+		}
+		// 生产环境禁止 CORS 通配符：任意站点可跨域读取已鉴权的 API 响应（F-7）。
+		if cfg.Security.CORSAllowOrigins == "*" {
+			return fmt.Errorf("security.cors_allow_origins must be an explicit origin list in production")
+		}
+		// L-3：/metrics 默认公开会泄露请求量、模型名与路由分布。生产环境若启用
+		// metrics，必须设置 Bearer token；不需要 metrics 时显式关闭即可。
+		if cfg.Observability.MetricsEnabled && cfg.Observability.MetricsToken == "" {
+			return fmt.Errorf("observability.metrics_token must be set when metrics are enabled in production (or disable metrics)")
 		}
 	}
 	return nil

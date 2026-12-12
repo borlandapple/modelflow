@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelflow/modelflow/internal/platform"
 )
 
 // OTLP/HTTP JSON payload types. Only the fields Tempo needs are emitted; the
@@ -124,7 +126,7 @@ func newExporter(endpoint, serviceName string, timeout time.Duration) *exporter 
 	e := &exporter{
 		endpoint:    endpoint,
 		serviceName: serviceName,
-		client:      &http.Client{Timeout: timeout},
+		client:      platform.NewHTTPClient(timeout),
 		queue:       make(chan *recordingSpan, 2048),
 		done:        make(chan struct{}),
 		closed:      make(chan struct{}),
