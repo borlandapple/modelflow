@@ -28,6 +28,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=vendor -ldflags="$LDFLAGS"
 
 cp -r web/dist "$STAGE/web/dist"
 cp migrations/*.sql "$STAGE/migrations/"
+cp LICENSE "$STAGE/"
 sed "s/{VERSION}/$VER/g" scripts/launcher-README.txt > "$STAGE/README.txt"
 
 mkdir -p "$OUT"

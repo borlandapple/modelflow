@@ -2,7 +2,7 @@
 
 **统一的 AI 模型接入 · Prompt 优化 · 智能路由 · 成本管理网关**
 
-**版本** `1.0.0` · **Go** `1.22` · **Vue** `3` · **许可证** Proprietary · [CI](https://github.com/borlandapple/modelflow/actions/workflows/ci.yml) · [CI Frontend](https://github.com/borlandapple/modelflow/actions/workflows/ci-frontend.yml)
+**版本** `1.0.0` · **Go** `1.22` · **Vue** `3` · **许可证** [MIT](./LICENSE) · [CI](https://github.com/borlandapple/modelflow/actions/workflows/ci.yml) · [CI Frontend](https://github.com/borlandapple/modelflow/actions/workflows/ci-frontend.yml)
 
 [完整帮助文档](./docs/HELP.md) · [快速开始](./docs/15-user-guide/01-快速开始.md) · [API 规范](./docs/03-api/) · [更新日志](./CHANGELOG.md)
 
@@ -255,4 +255,4 @@ curl http://localhost/health http://localhost/ready
 
 ## 许可证
 
-Proprietary — 详见 [LICENSE](./LICENSE)。Copyright © 2026 ModelFlow AI. All rights reserved.
+ModelFlow 采用 [MIT License](./LICENSE) 开源，可自由使用、修改、分发与商用。Copyright © 2026 ModelFlow AI.

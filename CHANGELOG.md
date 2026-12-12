@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### 许可证变更为 MIT（2026-12-12）
+
+- 项目许可证由专有（Proprietary）变更为 [MIT License](./LICENSE)，允许自由使用、修改、分发与商用。
+- 同步更新 `README.md`（头部信息 + 许可证章节）、`docs/14-ai-development/tasks/phase-10-部署交付/README.md` 中的许可表述。
+- `scripts/package-win.sh` 打包时将 `LICENSE` 一并放入一键包，使分发产物自带许可声明（下次打包生效）。
+
 ### 安全修复：低危漏洞批量加固（2026-12-11）
 
 - **[低危 L-1] 移除空转的 PasswordPepper 配置项**：该配置自定义起从未参与 Argon2id 哈希，属"声明未落实"的误导项。从 `SecurityConfig` 与 env 绑定移除（保留日志脱敏关键词），不改动哈希链路以免存量口令失效。同步 `.env.example` 与配置规范标注已废弃。

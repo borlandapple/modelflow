@@ -146,7 +146,7 @@
 - api/worker 镜像真实构建成功（经 daocloud mirror 拉基础镜像）：modelflow-api 56.5MB（压缩 16MB）、worker 23.4MB（压缩 6.1MB）；alpine 基础 ≤50MB 达标；HEALTHCHECK、非 root 就位；api 镜像内置 modelflow-migrate。
 - compose 生产化：镜像 tag 化（MODELFLOW_VERSION）、独立 one-shot `migrate` 服务、AUTO_MIGRATE 默认 false、postgres 网络隔离（仅 backend 网）、资源限额、nginx 固定 1.27 并补 `/v1/` 代理（修复 OpenAI 面掉入 SPA 的缺陷）。
 - 运维脚本：backup.sh（pg_dump -Fc + sha256 + 保留 14 份 + cron 示例）、restore.sh（完整性校验 + 生产库护栏）、rollback.sh（版本切换 + 健康轮询 + schema 政策）、package.sh → `release/v1.0.0/modelflow-v1.0.0.tar.gz`（91 文件，含 web/dist）。
-- 版本工件：VERSION / LICENSE（专有）/ CHANGELOG.md / UPGRADE.md（含匿名卷→命名卷迁移）；README 快速开始重写。
+- 版本工件：VERSION / LICENSE（MIT）/ CHANGELOG.md / UPGRADE.md（含匿名卷→命名卷迁移）；README 快速开始重写。
 - CI/CD：ci.yml（vendor 化 + lint + race）、ci-frontend.yml（paths 过滤 + type-check）、release.yml（tag → 测试 → web → docker buildx push GHCR → 交付包 → GitHub Release）。
 - V1.0 验收：docs/11-testing/07 新建；scripts/acceptance A–H 自动化套件本机实跑 **8/8 PASS**（含官方 OpenAI SDK 流式直调）；结果见 release/v1.0.0/{test-summary.md,known-issues.md}。
 - 验收过程中发现并修复两个产品级缺陷：SSE chunk 应为 `delta` 而非 `message`（Blocker，SDK 流式不可用）；管理 API 非法 UUID 返回 500 → 统一 400。
